@@ -632,3 +632,6 @@ body.no-scroll { overflow: hidden; }
 .wrap-note { background: rgba(236,167,198,.18); border: 2px dashed var(--pink); border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; color: var(--cream); font-size: 1.05rem; }
 .wrap-card { border: 3px dashed var(--red); }
 .gift-stage.revealed .gift-title, .gift-stage.revealed .gift-hint { opacity: 0; transition: opacity .3s; }
+.ps-login { font-weight: 800; font-size: 1.35rem; line-height: 1.3; margin: 6px 0 8px; word-break: break-word; }
+.ps-login span { font-weight: 600; font-size: 1.05rem; color: #6b5a48; }
+input[readonly] { background: #efe6d4; color: #6b5a48; }

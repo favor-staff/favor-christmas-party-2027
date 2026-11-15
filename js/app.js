@@ -227,13 +227,9 @@
           '<form id="joinForm" novalidate>' +
             '<label for="jName">Your full name <span class="hint">first and last, you\'ll log in with it</span></label>' +
             '<input id="jName" name="name" maxlength="60" autocomplete="name" value="' + esc(sess ? sess.name : '') + '">' +
-            '<label for="jEmail">Your email</label>' +
-            '<input id="jEmail" name="email" type="email" maxlength="120" autocomplete="email" inputmode="email" placeholder="you@example.com" value="' + esc(sess && sess.email ? sess.email : '') + '">' +
+            '<label for="jEmail">Your email <span class="hint">you\'ll log in with your name and this email</span></label>' +
+            '<input id="jEmail" name="email" type="email" maxlength="120" autocomplete="email" inputmode="email" autocapitalize="off" placeholder="you@example.com" value="' + esc(sess && sess.email ? sess.email : '') + '"' + (editing && sess.email ? ' readonly' : '') + '>' +
             (editing ? '<p class="small muted" style="margin:6px 0 0">Not ' + esc(sess.name.split(' ')[0]) + '? <a href="#" id="notMe">Start fresh</a></p>' : '') +
-            '<label for="jPin">Make your own 4-digit PIN <span class="hint">numbers only</span></label>' +
-            '<div class="pin-note above"><b>Think of a 4-digit PIN.</b> This will be your code for future log ins.</div>' +
-            '<input id="jPin" name="pin" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="••••" value="' + esc(sess ? sess.pin : '') + '">' +
-            '<div id="pinStatus" class="pin-status" aria-live="polite"></div>' +
             '<label>Gift ideas <span class="hint">3 to 5, around ' + peso(d.budget) + ' each</span></label>' +
             '<div class="brief"><b>Be ultra specific.</b> Include color, size, brand, scent or flavor. ' +
             '<span class="hint-red">Hint: overcommunicate. Your Kris Kringle can only get what you describe.</span></div>' +
@@ -244,7 +240,6 @@
           '</form>' +
         '</div>'
       );
-      bindPinInput($('#jPin'), $('#pinStatus'), function () { return $('#jName').value; });
       if ($('#notMe')) $('#notMe').onclick = function (e) { e.preventDefault(); store('me', null); viewJoin(); };
       var wl = $('#wishes');
       wl.addEventListener('click', function (e) {
@@ -263,10 +258,12 @@
         var items = $$('.wish-row', e.target).map(function (r) {
           return { item: r.querySelector('[name=item]').value, link: r.querySelector('[name=link]').value };
         });
-        var payload = { name: $('#jName').value, email: $('#jEmail').value, pin: digitsOnly($('#jPin').value), wishes: items };
+        var payload = { name: $('#jName').value, email: normEmail($('#jEmail').value), wishes: items };
         if (editing && sess && sess.name) payload.oldName = sess.name;
+        var emailErr = checkEmail(payload.email);
+        if (emailErr) { showError('#jErr', new Error(emailErr)); $('#jEmail').focus(); return; }
         busy(btn, true, 'Saving…');
-        API.call('join', payload).then(function (r) {
+        withEmail('join', payload, /PIN is already taken|already signed up as|same PIN/).then(function (r) {
           store('me', { name: r.name, email: payload.email.trim(), pin: payload.pin, wishes: items.filter(function (x) { return x.item.trim(); }) });
           confetti(90);
           if (r.updated && info && info.phase === 'drawn') {
@@ -277,8 +274,8 @@
             '<div class="card center pop come-back">' + KNIT.stockings(5) +
               '<h2>' + (r.updated ? 'Saved' : 'You\'re in, ' + esc(r.name.split(' ')[0])) + '</h2>' +
               (r.renamed ? '<p class="small muted">From now on, log in as ' + esc(r.name) + '.</p>' : '') +
-              '<div class="pin-save"><div class="ps-label">Your PIN</div><div class="ps-pin">' + esc(payload.pin) + '</div>' +
-                '<div class="ps-note">Please remember this PIN so you won\'t forget it! Take a screenshot now. You\'ll log in with <b>' + esc(r.name) + '</b> and this PIN.</div></div>' +
+              '<div class="pin-save"><div class="ps-label">To log in later</div><div class="ps-login">' + esc(r.name) + '<br><span>' + esc(payload.email) + '</span></div>' +
+                '<div class="ps-note">Use this full name and email to see who you got.</div></div>' +
               '<p class="come-line">' + comeBackLine(info && info.deadline) + '</p>' +
               (info ? timerHTML(info) : '') +
               (info && info.deadline ? '<button class="btn" id="remindBtn">Remind me on my phone</button>' : '') +
@@ -289,20 +286,60 @@
           if ($('#remindBtn')) $('#remindBtn').onclick = function () { openRemind(info); };
         }).catch(function (err) {
           busy(btn, false); showError('#jErr', err);
-          if (/PIN/.test(err.message || '')) { pinMsg($('#pinStatus'), err.message, false); $('#jPin').focus(); $('#jPin').select(); }
         });
       });
     }).catch(function (e) { render('<div class="error">' + esc(e.message) + '</div>'); });
   }
 
   // =====================================================================
-  // MY PAGE (log in with name + PIN)
+  // MY PAGE (log in with name + email)
   // =====================================================================
   function viewMe() {
     var sess = store('me');
     if (!sess || !sess.pin) return meLogin();
     loading();
     API.call('me', { name: sess.name, pin: sess.pin }).then(meDashboard).catch(function () { store('me', null); meLogin(); });
+  }
+
+  // ---------- Name + email login ----------
+  // People sign up and log in with their full name and email. Behind the scenes the email
+  // is turned into the 4-digit code the backend checks, so nobody has to remember a PIN.
+  // If two emails ever land on the same code, the next variant (k = 1, 2) is used.
+  function normEmail(e) { return String(e || '').trim().toLowerCase(); }
+  function checkEmail(e) {
+    if (!e) return 'Please enter your email.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return 'That email doesn\'t look right. Check it and try again.';
+    return '';
+  }
+  function emailPin(email, k) {
+    var str = 'kk|' + normEmail(email) + '|' + k, h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (var i = 0; i < str.length; i++) {
+      var ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    var n = (4294967296 * (2097151 & h2) + (h1 >>> 0)) % 10000;
+    return ('000' + n).slice(-4);
+  }
+  function friendlyEmailError(msg) {
+    var m = /already signed up as "([^"]+)"/.exec(msg);
+    if (m) return 'Someone already signed up as "' + m[1] + '". If that\'s you, use the email you signed up with. Otherwise add your last name or initial.';
+    if (/don't match/.test(msg)) return 'That name and email don\'t match anyone. Check the spelling, or sign up first.';
+    if (/same PIN/.test(msg)) return 'To change your name, use the same email you joined with.';
+    if (/PIN/.test(msg)) return 'Something went wrong. Please try again.';
+    return msg;
+  }
+  function withEmail(op, payload, retryOn) {
+    var k = 0;
+    var attempt = function () {
+      payload.pin = emailPin(payload.email, k);
+      return API.call(op, payload).catch(function (e) {
+        if (k < 2 && retryOn.test(e.message || '')) { k++; return attempt(); }
+        throw new Error(friendlyEmailError(e.message || ''));
+      });
+    };
+    return attempt();
   }
 
   // ---------- PIN field helpers ----------
@@ -340,21 +377,22 @@
         '<h2>Log in</h2>' +
         '<form id="meForm" novalidate>' +
           '<label for="mName">Your full name</label><input id="mName" maxlength="60" autocomplete="name" placeholder="First and last name">' +
-          '<label for="mPin">Your PIN</label><input id="mPin" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="••••">' +
+          '<label for="mEmail">Your email</label><input id="mEmail" type="email" maxlength="120" autocomplete="email" inputmode="email" autocapitalize="off" placeholder="The email you signed up with">' +
           '<div id="mErr" hidden></div>' +
           '<button class="btn block" style="margin-top:20px" type="submit">Log in</button>' +
         '</form>' +
-        '<p class="small muted center" style="margin:16px 0 0">New here? <a href="#/join">Add your wishlist</a>. Forgot your PIN? Ask the organizer.</p>' +
+        '<p class="small muted center" style="margin:16px 0 0">New here? <a href="#/join">Add your wishlist</a>.</p>' +
       '</div>'
     );
-    $('#mPin').addEventListener('input', function () { var v = digitsOnly(this.value); if (this.value !== v) this.value = v; });
     $('#meForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var btn = e.target.querySelector('button');
-      var p = { name: $('#mName').value, pin: digitsOnly($('#mPin').value) };
+      var p = { name: $('#mName').value, email: normEmail($('#mEmail').value) };
+      var emailErr = checkEmail(p.email);
+      if (emailErr) { showError('#mErr', new Error(emailErr)); return; }
       busy(btn, true, 'Checking…');
-      API.call('me', p).then(function (d) {
-        store('me', { name: d.name, email: d.email || '', pin: p.pin, wishes: d.wishes });
+      withEmail('me', p, /don't match/).then(function (d) {
+        store('me', { name: d.name, email: d.email || p.email, pin: p.pin, wishes: d.wishes });
         meDashboard(d);
       }).catch(function (err) { busy(btn, false); showError('#mErr', err); });
     });
@@ -511,7 +549,7 @@
     var z = function (d) { return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); };
     var url = location.href.split('#')[0];
     var title = 'See who you\'re buying for! ' + (s.eventName || 'Kris Kringle');
-    var details = 'Names have been drawn. Log in with your full name and PIN: ' + url;
+    var details = 'Names have been drawn. Log in with your full name and email: ' + url;
     var g = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(title) +
       '&dates=' + z(start) + '/' + z(end) + '&details=' + encodeURIComponent(details);
     var ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Favor//Kris Kringle//EN', 'BEGIN:VEVENT',
@@ -665,7 +703,7 @@
         }).join('') + '</ul></td>' +
         '<td class="ml-for">' + (p.shopsForName ? '<b>' + esc(p.shopsForName) + '</b>' : '<span class="muted">After the draw</span>') + '</td>' +
         '<td class="ml-act no-print"><a class="btn ghost small" href="#/test/as/' + encodeURIComponent(p.id) + '">View as</a>' +
-          '<button class="btn ghost small" data-pin="' + esc(p.id) + '" data-name="' + esc(p.name) + '">Reset PIN</button>' +
+
           (!drawn ? '<button class="btn ghost small" data-rm="' + esc(p.id) + '" data-name="' + esc(p.name) + '">Remove</button>' : '') + '</td>' +
       '</tr>';
     }).join('');
@@ -1123,7 +1161,7 @@
     var b = peso(s.budget);
     return '<div class="guide-grid guide">' +
       '<div class="card"><h3>The game</h3><ol>' +
-        '<li>Everyone adds 3–5 gift ideas around ' + b + ', using their full name and a 4-digit PIN.</li>' +
+        '<li>Everyone adds 3–5 gift ideas around ' + b + ', using their full name and email.</li>' +
         '<li>When the countdown ends' + (s.deadline ? ' (' + esc(fmtDeadline(s.deadline)) + ')' : '') + ', wishlists lock and names are drawn automatically. Each person gets a number and a funny animal name, plus someone to shop for.</li>' +
         '<li>People log in, tap "Show me", and see the alias they got (like The Lodi Llama) and that person\'s wishlist. Real names stay hidden from everyone until the reveal.</li>' +
         '<li>Each gift goes in a bag labeled with the number and animal name only, never a real name.</li>' +
@@ -1148,7 +1186,6 @@
         '<li>When every bag is opened, put All aliases on the TV and press Reveal everyone. Or reveal one at a time with the space bar.</li>' +
       '</ol></div>' +
       '<div class="card"><h3>Good to know</h3><ul>' +
-        '<li>Forgotten PIN: Organizer page, Reset PIN, then tell them privately.</li>' +
         '<li>Late joiner: set a later deadline, undo the draw, add them, then draw again. Only before anyone has shopped.</li>' +
         '<li>Reminders: after joining, people can add the draw time to their phone calendar.</li>' +
         '<li>Everything is saved in your Google Sheet. Don\'t share the Sheet; it shows who\'s who.</li>' +
@@ -1164,7 +1201,7 @@
       return '<button class="phase-btn" id="' + id + '"><span class="pn">' + n + '</span><b>' + title + '</b><span>' + text + '</span></button>';
     };
     return '<div class="phase-grid big">' +
-        tile(1, 'ph1', 'Sign up', 'Join with your name, PIN and wishlist') +
+        tile(1, 'ph1', 'Sign up', 'Join with your name, email and wishlist') +
         tile(2, 'ph2', 'Name reveal &amp; wishlist', 'See the alias you got and what they\'re asking for') +
         tile(3, 'ph3', 'Trivia', 'Full-screen questions with the answer reveal') +
         tile(4, 'ph4', 'Complete reveal', 'Every Mystery Person revealed at once') +
