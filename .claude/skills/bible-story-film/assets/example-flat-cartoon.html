@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>David &amp; Goliath — 60s cartoon</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d0a08;overflow:hidden;font-family:"Inter Display","Arial Black",Impact,sans-serif}
+  #wrap{position:absolute;left:50%;top:50%;width:1080px;height:1920px;transform-origin:0 0}
+  #stage{display:block;width:1080px;height:1920px;background:#E98A3F}
+  #ui{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:30px}
+  #play{font:900 90px "Inter Display",sans-serif;padding:30px 90px;border:10px solid #1C1512;border-radius:30px;background:#F4C543;color:#1C1512;cursor:pointer;box-shadow:14px 14px 0 #1C1512}
+  #count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font:900 420px "Inter Display",sans-serif;color:#F4C543;-webkit-text-stroke:16px #1C1512;background:rgba(0,0,0,.35)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920"></svg>
+  <div id="ui"><button id="play">▶ PLAY</button></div>
+  <div id="count"></div>
+</div>
+<script>
+/* ============ LOCKED PALETTE (8 + 2 accents) ============ */
+const C = {
+  ink:'#1C1512', cream:'#F3E6CC', sand:'#E2B97A', rust:'#B8502A',
+  olive:'#5E6B34', sky:'#E98A3F', dusk:'#6A3B5A', skin:'#D89468',
+  yellow:'#F4C543', /* accent 1: Goliath bronze + captions */
+  teal:'#2F8F9D'    /* accent 2: David + water */
+};
+const FPS = 12;
+
+/* ============ SVG HELPERS ============ */
+const p = (d, fill, sw = 10, extra = '') =>
+  `<path d="${d}" fill="${fill}" stroke="${C.ink}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`;
+const ln = (d, color = C.ink, sw = 8, extra = '') =>
+  `<path d="${d}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const g = (t, inner) => `<g transform="${t}">${inner}</g>`;
+const circ = (x, y, r, fill, sw = 8, extra = '') =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${C.ink}" stroke-width="${sw}" ${extra}/>`;
+const mirror = s => g('scale(-1,1)', s);
+const lerp = (a, b, u) => a + (b - a) * u;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = u => { u = clamp(u); return u * u * (3 - 2 * u); };
+const easeIn = u => clamp(u) ** 2.4;
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function rot(px, py, cx, cy, deg) {
+  const a = deg * Math.PI / 180, dx = px - cx, dy = py - cy;
+  return [cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)];
+}
+// a "drawn" thick limb: ink outline + fill stroke
+const limb = (x1, y1, x2, y2, w, fill) =>
+  ln(`M${x1},${y1} L${x2},${y2}`, C.ink, w + 18) + ln(`M${x1},${y1} L${x2},${y2}`, fill, w);
+
+/* ============ BACKGROUNDS ============ */
+const BIG = 'x="-500" y="-500" width="2080" height="2920"';
+const fill = c => `<rect ${BIG} fill="${c}"/>`;
+function rays(cx, cy, a, b, n = 18, spin = 0) {
+  let s = fill(a);
+  for (let i = 0; i < n; i++) {
+    if (i % 2) continue;
+    const a1 = (i / n) * Math.PI * 2 + spin, a2 = ((i + 1) / n) * Math.PI * 2 + spin, R = 3000;
+    s += `<path d="M${cx},${cy} L${cx + R * Math.cos(a1)},${cy + R * Math.sin(a1)} L${cx + R * Math.cos(a2)},${cy + R * Math.sin(a2)} Z" fill="${b}"/>`;
+  }
+  return s;
+}
+function valley(opts = {}) {
+  const gy = opts.ground ?? 1480;
+  let s = fill(C.sky);
+  s += `<rect x="-500" y="-500" width="2080" height="900" fill="${C.rust}" opacity=".35"/>`;
+  s += circ(opts.sunX ?? 780, opts.sunY ?? 760, 150, C.cream, 0);
+  s += p('M-500,1120 L-80,960 L240,1060 L520,900 L820,1030 L1120,930 L1580,1010 L1580,2420 L-500,2420 Z', C.dusk, 10);
+  s += p(`M-500,${gy - 230} L180,${gy - 300} L460,${gy - 220} L720,${gy - 320} L1020,${gy - 240} L1580,${gy - 290} L1580,2420 L-500,2420 Z`, C.olive, 11);
+  s += p(`M-500,${gy} L1580,${gy - 40} L1580,2420 L-500,2420 Z`, C.sand, 12);
+  if (opts.brook !== false)
+    s += p(`M-500,${gy + 170} Q540,${gy + 110} 1580,${gy + 190} L1580,${gy + 240} Q540,${gy + 165} -500,${gy + 225} Z`, C.teal, 9);
+  // long shadow streaks on the ground
+  for (let i = 0; i < 6; i++)
+    s += `<path d="M${-300 + i * 330},${gy + 60 + (i % 2) * 70} l260,-10" stroke="${C.rust}" stroke-width="10" opacity=".45" stroke-linecap="round"/>`;
+  return s;
+}
+function cloud(x, y, s = 1) {
+  return g(`translate(${x},${y}) scale(${s})`,
+    p('M-160,30 Q-170,-40 -90,-40 Q-60,-110 20,-80 Q90,-120 130,-50 Q200,-40 180,30 Z', C.cream, 9));
+}
+
+/* ============ CHARACTERS (all new designs) ============ */
+// Goliath head, local centre ~ (0,0); mouth 0..1; eyes: angry | laugh | dizzy
+function goliathHead(o = {}) {
+  const m = o.mouth ?? 0, eyes = o.eyes ?? 'angry';
+  let s = '';
+  s += p('M-15,-360 Q-140,-470 -50,-540 Q20,-470 15,-360 Z', C.rust, 9); // plume
+  s += p('M-30,-345 L30,-345 L22,-400 L-22,-400 Z', C.yellow, 8);
+  s += p('M-240,-120 L-228,-270 Q0,-395 228,-270 L240,-120 Z', C.yellow, 13); // helmet
+  s += ln('M-150,-230 Q-120,-255 -90,-232 M-60,-260 Q-30,-280 0,-262 M30,-262 Q60,-280 90,-258 M120,-238 Q150,-255 175,-228', C.rust, 7);
+  s += `<path d="M60,-330 Q200,-300 228,-150 L230,-120 L80,-120 Z" fill="${C.rust}" opacity=".35"/>`;
+  s += p('M-252,-140 L252,-140 L246,-104 L-246,-104 Z', C.rust, 10); // rim
+  s += p('M-205,-104 L205,-104 L188,110 L112,232 L-112,232 L-188,110 Z', C.skin, 13); // face
+  s += `<path d="M70,-104 L205,-104 L188,110 L112,232 L50,232 Z" fill="${C.dusk}" opacity=".28"/>`;
+  s += p('M-250,-110 L-196,-110 L-200,120 L-256,40 Z', C.yellow, 10) + p('M250,-110 L196,-110 L200,120 L256,40 Z', C.yellow, 10);
+  // brows
+  if (eyes === 'angry') {
+    s += p('M-175,-80 L-30,-38 L-36,-12 L-170,-50 Z', C.ink, 6) + mirror(p('M-175,-80 L-30,-38 L-36,-12 L-170,-50 Z', C.ink, 6));
+  } else if (eyes === 'laugh') {
+    s += p('M-170,-70 Q-100,-110 -35,-70 L-40,-52 Q-100,-88 -165,-50 Z', C.ink, 6) + mirror(p('M-170,-70 Q-100,-110 -35,-70 L-40,-52 Q-100,-88 -165,-50 Z', C.ink, 6));
+  } else {
+    s += p('M-170,-92 Q-100,-120 -35,-88 L-40,-74 Q-100,-100 -165,-76 Z', C.ink, 6) + mirror(p('M-170,-92 Q-100,-120 -35,-88 L-40,-74 Q-100,-100 -165,-76 Z', C.ink, 6));
+  }
+  // eyes
+  if (eyes === 'angry') {
+    const lx = o.look ?? 0;
+    const e = p('M-160,-18 Q-100,-52 -45,-12 Q-100,12 -160,-18 Z', C.cream, 7);
+    s += e + mirror(e) + circ(-95 + lx, -16, 14, C.ink, 0) + circ(95 + lx, -16, 14, C.ink, 0);
+  } else if (eyes === 'laugh') {
+    s += ln('M-160,-10 Q-100,-48 -45,-10', C.ink, 12) + ln('M160,-10 Q100,-48 45,-10', C.ink, 12);
+  } else {
+    const sp = x => circ(x, -20, 42, C.cream, 7) + ln(`M${x - 22},-20 a22,22 0 1,1 44,0 a15,15 0 1,1 -30,0 a8,8 0 1,1 16,0`, C.ink, 6);
+    s += sp(-100) + sp(100);
+  }
+  s += p('M-12,-10 L-55,100 L-18,116 L26,100 L12,-10', C.skin, 9); // nose
+  // beard
+  s += p('M-188,96 L-205,285 L-142,425 L-52,478 L0,446 L52,478 L142,425 L205,285 L188,96 L122,150 L60,136 L-60,136 L-122,150 Z', C.ink, 10);
+  for (let r = 0; r < 4; r++) {
+    const y = 225 + r * 62, w = 170 - r * 30;
+    for (let x = -w; x <= w; x += 46) s += ln(`M${x - 18},${y} Q${x},${y + 20} ${x + 18},${y}`, C.rust, 6);
+  }
+  // mouth
+  if (m > 0.05) {
+    const h = 20 + 150 * m;
+    s += p(`M-78,168 Q0,160 78,168 Q58,${170 + h} 0,${176 + h} Q-58,${170 + h} -78,168 Z`, C.dusk, 9);
+    s += p('M-60,170 L60,170 L54,194 L-54,194 Z', C.cream, 5);
+    if (m > 0.4) s += `<ellipse cx="0" cy="${160 + h}" rx="${40 + 20 * m}" ry="${14 + 8 * m}" fill="${C.rust}"/>`;
+  } else {
+    s += ln('M-70,178 Q0,160 70,178', C.cream, 9);
+  }
+  s += p('M-150,150 Q-70,112 0,138 Q70,112 150,150 Q160,120 140,110 Q60,92 0,124 Q-60,92 -140,110 Q-160,120 -150,150 Z', C.ink, 6); // moustache
+  if (o.bump) s += circ(0, -84, 26, C.rust, 6) + ln('M-10,-92 l8,-6', C.cream, 5);
+  return s;
+}
+
+// Goliath full body, feet at (0,0), ~1540 tall
+function goliathFull(o = {}) {
+  let s = '';
+  const br = Math.sin((o.t ?? 0) * 2) * 6;
+  if (o.shadow !== false) s += `<ellipse cx="240" cy="4" rx="460" ry="38" fill="${C.dusk}" opacity=".4"/>`;
+  const leg = x => p(`M${x - 40},-520 L${x + 30},-520 L${x + 22},-40 L${x - 48},-40 Z`, C.skin, 11)
+    + p(`M${x - 52},-310 L${x + 34},-310 L${x + 28},-50 L${x - 50},-50 Z`, C.yellow, 10)
+    + p(`M${x - 72},-42 L${x + 40},-42 L${x + 48},0 L${x - 82},0 Z`, C.rust, 10);
+  s += leg(-95) + leg(95);
+  s += p('M-195,-650 L195,-650 L228,-470 L-228,-470 Z', C.rust, 11);
+  for (let x = -150; x <= 150; x += 60) s += ln(`M${x},-640 L${x * 1.15},-480`, C.ink, 6);
+  // spear behind arm
+  s += ln('M320,-1430 L320,10', C.ink, 34) + ln('M320,-1430 L320,10', C.rust, 18);
+  s += p('M320,-1580 L362,-1420 L278,-1420 Z', C.cream, 9);
+  s += g(`translate(0,${br})`,
+    p('M-235,-1010 L235,-1010 L205,-645 L-205,-645 Z', C.yellow, 13)
+    + (() => { let k = ''; for (let r = 0, y = -970; y < -680; y += 46, r++) for (let x = -185 + (r % 2) * 25; x < 190; x += 52) k += ln(`M${x - 22},${y} Q${x},${y + 24} ${x + 22},${y}`, C.rust, 6); return k; })()
+    + `<path d="M60,-1010 L235,-1010 L205,-645 L40,-645 Z" fill="${C.dusk}" opacity=".25"/>`
+    + p('M-212,-668 L212,-668 L206,-626 L-206,-626 Z', C.ink, 6)
+    // left arm
+    + p('M-235,-1000 L-305,-990 L-338,-650 L-276,-640 Z', C.skin, 11)
+    + p('M-330,-800 L-268,-800 L-276,-680 L-338,-690 Z', C.yellow, 9)
+    + circ(-308, -615, 44, C.skin, 10)
+    // right arm to spear
+    + p('M235,-1000 L305,-990 L340,-720 L276,-708 Z', C.skin, 11)
+    + p('M268,-850 L330,-850 L338,-740 L276,-730 Z', C.yellow, 9)
+    + circ(320, -690, 46, C.skin, 10)
+    + p('M-72,-1075 L72,-1075 L82,-1005 L-82,-1005 Z', C.skin, 10)
+    + g('translate(0,-1260) scale(0.55)', goliathHead(o)));
+  return s;
+}
+
+// David head, local centre (0,0); mood: neutral|surprised|determined|happy; mouth 0..1; look -1..1
+function davidHead(o = {}) {
+  const mood = o.mood ?? 'neutral', m = o.mouth ?? 0, lk = (o.look ?? 0) * 14;
+  let s = '';
+  s += p('M-135,-60 Q-160,-205 0,-228 Q160,-205 135,-60 L118,50 L-118,50 Z', C.rust, 10);
+  s += circ(-112, 10, 28, C.skin, 8) + circ(112, 10, 28, C.skin, 8);
+  s += p('M-112,-86 L112,-86 L106,62 L52,142 L-52,142 L-106,62 Z', C.skin, 11);
+  s += `<path d="M40,-86 L112,-86 L106,62 L52,142 L20,142 Z" fill="${C.dusk}" opacity=".25"/>`;
+  for (let x = -108; x <= 108; x += 36) s += circ(x, -98 - Math.abs(x) * 0.15, 30, C.rust, 8);
+  s += circ(-40, -120, 30, C.rust, 8) + circ(30, -125, 30, C.rust, 8);
+  // brows
+  const brow = {
+    neutral: ['M-80,-48 L-24,-44', 'M24,-44 L80,-48'],
+    surprised: ['M-82,-66 Q-52,-84 -22,-64', 'M22,-64 Q52,-84 82,-66'],
+    determined: ['M-84,-56 L-22,-34', 'M22,-34 L84,-56'],
+    happy: ['M-80,-56 Q-52,-68 -24,-54', 'M24,-54 Q52,-68 80,-56']
+  }[mood];
+  s += ln(brow[0], C.ink, 13) + ln(brow[1], C.ink, 13);
+  // eyes
+  if (mood === 'happy') {
+    s += ln('M-82,-14 Q-52,-40 -22,-14', C.ink, 10) + ln('M22,-14 Q52,-40 82,-14', C.ink, 10);
+  } else {
+    const ry = mood === 'surprised' ? 30 : mood === 'determined' ? 15 : 22;
+    s += `<ellipse cx="-52" cy="-14" rx="32" ry="${ry}" fill="${C.cream}" stroke="${C.ink}" stroke-width="7"/>`;
+    s += `<ellipse cx="52" cy="-14" rx="32" ry="${ry}" fill="${C.cream}" stroke="${C.ink}" stroke-width="7"/>`;
+    const pr = mood === 'surprised' ? 9 : 12;
+    s += circ(-52 + lk, -12, pr, C.ink, 0) + circ(52 + lk, -12, pr, C.ink, 0);
+  }
+  s += ln('M4,-6 L-14,52 L8,58', C.ink, 7);
+  // mouth
+  if (m > 0.05) {
+    const h = 10 + 40 * m;
+    s += p(`M-34,88 Q0,82 34,88 Q22,${92 + h} 0,${94 + h} Q-22,${92 + h} -34,88 Z`, C.dusk, 7);
+  } else if (mood === 'happy') {
+    s += p('M-40,82 Q0,128 40,82 Z', C.cream, 7);
+  } else if (mood === 'determined') {
+    s += ln('M-30,96 L30,92', C.ink, 8);
+  } else {
+    s += ln('M-26,92 Q0,104 26,92', C.ink, 8);
+  }
+  return s;
+}
+
+// David full body, feet at (0,0), ~690 tall. walk: phase in radians (undefined = still)
+function davidFull(o = {}) {
+  let s = '';
+  const w = o.walk, run = o.run ? 1.7 : 1;
+  const la = w === undefined ? 0 : Math.sin(w) * 24 * run;
+  const bob = w === undefined ? 0 : -Math.abs(Math.cos(w)) * 12 * run;
+  if (o.shadow !== false) s += `<ellipse cx="130" cy="4" rx="200" ry="20" fill="${C.dusk}" opacity=".4"/>`;
+  const leg = (x, a) => g(`rotate(${a} ${x} -250)`,
+    p(`M${x - 20},-260 L${x + 20},-260 L${x + 16},-22 L${x - 18},-22 Z`, C.skin, 9)
+    + p(`M${x - 30},-24 L${x + 26},-24 L${x + 32},0 L${x - 34},0 Z`, C.rust, 8));
+  s += leg(-34, la) + leg(34, -la);
+  let body = '';
+  const ar = o.armR ?? (w === undefined ? 8 : -la * 1.2), al = o.armL ?? (w === undefined ? -8 : la * 1.2);
+  const arm = (x, a) => g(`rotate(${a} ${x} -445)`,
+    p(`M${x - 17},-455 L${x + 17},-455 L${x + 15},-300 L${x - 15},-300 Z`, C.skin, 9) + circ(x, -290, 24, C.skin, 8));
+  // props behind
+  if (o.staff) {
+    const [hx, hy] = rot(92, -290, 92, -445, ar);
+    body += ln(`M${hx + 30},${hy - 260} L${hx - 30},${hy + 300}`, C.ink, 26) + ln(`M${hx + 30},${hy - 260} L${hx - 30},${hy + 300}`, C.sand, 12);
+  }
+  body += arm(-92, al);
+  body += p('M-98,-475 L98,-475 L124,-228 L-124,-228 Z', C.teal, 11);
+  body += `<path d="M30,-475 L98,-475 L124,-228 L50,-228 Z" fill="${C.dusk}" opacity=".25"/>`;
+  body += p('M-112,-345 L112,-345 L114,-316 L-114,-316 Z', C.sand, 7);
+  body += p('M-28,-505 L28,-505 L30,-470 L-30,-470 Z', C.skin, 8);
+  body += g('translate(0,-555) scale(0.62)', davidHead(o));
+  if (o.armor) {
+    body += p('M-112,-470 L112,-470 L120,-300 L-120,-300 Z', C.yellow, 11);
+    for (let x = -80; x <= 80; x += 40) body += ln(`M${x},-450 L${x},-320`, C.rust, 6);
+    body += g(`translate(0,${-640 + (o.helmDrop ?? 0)})`, p('M-120,70 L-110,-60 Q0,-140 110,-60 L120,70 Z', C.yellow, 11) + p('M-130,50 L130,50 L126,84 L-126,84 Z', C.rust, 8) + p('M-14,-110 Q-80,-190 -10,-220 Q30,-180 14,-110 Z', C.rust, 7));
+    body += ln('M60,-300 L240,40', C.ink, 30) + ln('M60,-300 L240,40', C.cream, 14) + ln('M30,-330 L100,-270', C.ink, 26);
+  }
+  body += arm(92, ar);
+  if (o.basket) {
+    const [hx, hy] = rot(92, -290, 92, -445, ar);
+    body += g(`translate(${hx},${hy + 40})`,
+      p('M-70,-60 Q0,-10 70,-60 L54,30 L-54,30 Z', C.sand, 9)
+      + `<ellipse cx="-22" cy="-62" rx="34" ry="20" fill="${C.cream}" stroke="${C.ink}" stroke-width="7"/>`
+      + `<ellipse cx="26" cy="-58" rx="30" ry="17" fill="${C.yellow}" stroke="${C.ink}" stroke-width="7"/>`
+      + ln('M-40,-10 L40,-10 M-46,10 L46,10', C.rust, 5));
+  }
+  if (o.sling) {
+    const [hx, hy] = rot(-92, -290, -92, -445, al);
+    body += ln(`M${hx},${hy} Q${hx - 20},${hy + 80} ${hx + 10},${hy + 150}`, C.ink, 7) + circ(hx + 10, hy + 160, 16, C.rust, 6);
+  }
+  s += g(`translate(0,${bob})`, body);
+  return s;
+}
+
+// Israelite soldier, feet at (0,0). cheer, trem (px), look, mouth
+function soldier(o = {}) {
+  let s = '';
+  const tr = o.trem ?? 0;
+  s += `<ellipse cx="110" cy="4" rx="170" ry="18" fill="${C.dusk}" opacity=".4"/>`;
+  s += p('M-50,-160 L-15,-160 L-18,0 L-55,0 Z', C.skin, 9) + p('M15,-160 L50,-160 L55,0 L18,0 Z', C.skin, 9);
+  let b = p('M-82,-390 L82,-390 L98,-150 L-98,-150 Z', C.olive, 10);
+  const head = g('translate(0,-470)',
+    p('M-62,-58 L62,-58 L56,30 L26,70 L-26,70 L-56,30 Z', C.skin, 9)
+    + p('M-80,-44 Q0,-160 80,-44 L70,-30 L-70,-30 Z', C.rust, 9) + p('M-8,-128 L8,-128 L0,-160 Z', C.yellow, 6)
+    + circ(-24, -8, 14, C.cream, 5) + circ(24, -8, 14, C.cream, 5)
+    + circ(-24 + (o.look ?? 0) * 6, -6, 6, C.ink, 0) + circ(24 + (o.look ?? 0) * 6, -6, 6, C.ink, 0)
+    + (o.cheer ? p('M-24,24 Q0,22 24,24 Q16,60 0,62 Q-16,60 -24,24 Z', C.dusk, 6)
+               : ln('M-20,38 l8,-6 l8,6 l8,-6 l8,6', C.ink, 5))
+    + (o.cheer ? '' : ln('M-40,-30 L-10,-20 M40,-30 L10,-20', C.ink, 6)));
+  b += head;
+  if (o.cheer) {
+    b += limb(-70, -370, -130, -600, 30, C.skin) + limb(70, -370, 130, -600, 30, C.skin);
+    b += circ(-134, -610, 24, C.skin, 8) + circ(134, -610, 24, C.skin, 8);
+    b += g('translate(150,-660) rotate(18)', p('M-80,-110 L80,-110 L72,110 L-72,110 Z', C.sand, 10) + circ(0, 0, 34, C.rust, 8));
+  } else {
+    b += p('M-135,-440 L135,-440 L124,-70 L-124,-70 Z', C.sand, 12);
+    b += circ(0, -260, 54, C.rust, 9) + ln('M-110,-420 L110,-420', C.rust, 6);
+    b += circ(-138, -330, 22, C.skin, 8) + circ(138, -330, 22, C.skin, 8);
+  }
+  s += g(`translate(${tr},${o.jump ?? 0})`, b);
+  return s;
+}
+
+/* ============ SHOT LIST (18 shots, 60s) ============ */
+const shots = [
+  { d: 3.5, caps: ['Every morning,', 'a giant shouts', 'across the valley.'], sfx: 'shout',
+    cam: u => ({ s: lerp(1, 1.14, ease(u)), cx: 540, cy: 960, shake: 7 }),
+    draw: (t, u) => rays(540, 1100, C.sky, C.rust, 20, t * 0.15)
+      + g('translate(540,960) scale(1.95)', goliathHead({ mouth: 0.55 + 0.45 * Math.abs(Math.sin(t * 7)) }))
+      + [0, 1, 2, 3, 4, 5].map(i => ln(`M${540 + Math.cos(i - 2.5) * 520},${1440 + Math.sin(i) * 60} l${Math.cos(i - 2.5) * 140},${40}`, C.ink, 12)).join('') },
+
+  { d: 3, caps: ['Forty days.', 'Nobody moves.'],
+    cam: u => ({ s: lerp(1.02, 1.1, ease(u)), cx: 540, cy: 1080 }),
+    draw: (t, u, f) => valley({ brook: false, ground: 1400 })
+      + g('translate(240,1520) scale(1.05)', soldier({ trem: (hash(f) - .5) * 10, look: 1 }))
+      + g('translate(540,1560) scale(1.15)', soldier({ trem: (hash(f + 9) - .5) * 10, look: Math.sin(t * 3) }))
+      + g('translate(840,1520) scale(1.05)', soldier({ trem: (hash(f + 3) - .5) * 10, look: -1 })) },
+
+  { d: 3.5, caps: ['His name:', 'Goliath.', 'Over nine feet tall.'], sfx: 'stomp',
+    cam: u => ({ s: lerp(1, 1.08, ease(u)), cx: 540, cy: lerp(1000, 900, ease(u)) }),
+    draw: t => rays(540, 1900, C.sky, C.rust, 16) + p('M-500,1760 L1580,1720 L1580,2420 L-500,2420 Z', C.sand, 12)
+      + g('translate(500,1790) scale(1.02)', goliathFull({ t })) },
+
+  { d: 3.5, caps: ['Then a shepherd boy', 'brings lunch', 'for his brothers.'], sfx: 'steps',
+    cam: u => ({ s: 1.05, cx: lerp(660, 440, ease(u)), cy: 1080 }),
+    draw: (t, u) => valley({ ground: 1460 })
+      + g(`translate(${lerp(900, 480, u)},1500) scale(1.0) scale(-1,1)`, davidFull({ walk: t * 9, basket: true, mood: 'happy' })) },
+
+  { d: 2.5, caps: ['He hears', "the giant's taunts."],
+    cam: u => ({ s: lerp(1, 1.08, ease(u)), cx: 540, cy: 960 }),
+    draw: (t, u) => fill(C.dusk) + rays(-200, 900, C.dusk, C.sky, 30)
+      + [0, 1, 2].map(i => ln(`M${60 + i * 50 + (t * 200 % 60)},${700 + i * 120} l40,30 l-30,30 l40,30`, C.yellow, 14)).join('')
+      + g('translate(600,960) scale(2.2)', davidHead({ mood: u > 0.35 ? 'surprised' : 'neutral', look: -1 })) },
+
+  { d: 4, caps: ['"Who is he', 'to defy', 'the living God?"'],
+    cam: u => ({ s: lerp(1, 1.12, ease(u)), cx: 540, cy: 960 }),
+    draw: (t, u) => rays(540, 960, C.rust, C.sky, 24, -t * 0.1)
+      + g('translate(540,1040) scale(3.4)', davidHead({ mood: 'determined', mouth: u > 0.15 && u < 0.92 ? Math.abs(Math.sin(t * 9)) * 0.7 : 0 })) },
+
+  { d: 4, caps: ['King Saul', 'lends his armor.', 'Way too heavy.'], sfx: 'clank',
+    cam: u => ({ s: 1.05, cx: 540, cy: 1060 }),
+    draw: (t, u) => fill(C.dusk)
+      + p('M-200,1500 L540,420 L1280,1500 Z', C.cream, 14) + ln('M540,420 L400,1500 M540,420 L680,1500 M540,420 L250,1500 M540,420 L830,1500', C.rust, 16)
+      + p('M-500,1500 L1580,1500 L1580,2420 L-500,2420 Z', C.sand, 12)
+      + g(`translate(540,1640) rotate(${Math.sin(t * 5) * 7}) scale(1.55)`, davidFull({ armor: true, mood: 'surprised', helmDrop: u > 0.5 ? 40 : 0, armL: -30, armR: 30 })) },
+
+  { d: 2, caps: ['Off it comes.'],
+    cam: u => ({ s: 1.05, cx: 540, cy: 1060 }),
+    draw: (t, u) => fill(C.dusk)
+      + p('M-200,1500 L540,420 L1280,1500 Z', C.cream, 14) + ln('M540,420 L400,1500 M540,420 L680,1500 M540,420 L250,1500 M540,420 L830,1500', C.rust, 16)
+      + p('M-500,1500 L1580,1500 L1580,2420 L-500,2420 Z', C.sand, 12)
+      + p('M120,1640 L300,1620 L320,1680 L100,1690 Z', C.yellow, 10) + ln('M90,1700 L380,1600', C.ink, 26) + ln('M90,1700 L380,1600', C.cream, 12)
+      + g('translate(540,1640) scale(1.55)', davidFull({ mood: 'happy', armR: -150 + u * 40, armL: 10 }))
+      + g(`translate(${lerp(700, 1150, u)},${lerp(600, 300, u) + 900 * u * u}) rotate(${u * 300})`,
+          p('M-110,60 L-100,-55 Q0,-130 100,-55 L110,60 Z', C.yellow, 11) + p('M-120,45 L120,45 L116,76 L-116,76 Z', C.rust, 8)) },
+
+  { d: 4, caps: ['Five smooth stones', 'from the brook.'], sfx: 'clinks',
+    cam: u => ({ s: 1.02, cx: 540, cy: 960 }),
+    draw: (t, u) => {
+      let s = fill(C.teal);
+      for (let i = 0; i < 9; i++) s += ln(`M${(i * 170 + t * 60) % 1400 - 200},${300 + i * 170} q60,-20 120,0 t120,0`, C.cream, 9, 'opacity=".7"');
+      const stones = [[230, 700], [520, 600], [800, 780], [360, 1050], [700, 1120]];
+      const k = Math.min(4, Math.floor(u * 5)), v = (u * 5) % 1;
+      stones.forEach(([x, y], i) => {
+        if (i < k || (i === k && v >= 0.5)) return;
+        s += `<ellipse cx="${x + 18}" cy="${y + 18}" rx="80" ry="54" fill="${C.ink}" opacity=".3"/>`;
+        s += `<ellipse cx="${x}" cy="${y}" rx="80" ry="54" fill="${C.cream}" stroke="${C.ink}" stroke-width="10"/>` + ln(`M${x + 10},${y + 36} q40,-6 56,-36`, C.sand, 12);
+      });
+      const pouch = [860, 1660];
+      const tgt = stones[k];
+      const hx = v < 0.5 ? lerp(pouch[0], tgt[0], ease(v * 2)) : lerp(tgt[0], pouch[0], ease((v - 0.5) * 2));
+      const hy = v < 0.5 ? lerp(pouch[1] - 200, tgt[1], ease(v * 2)) : lerp(tgt[1], pouch[1] - 200, ease((v - 0.5) * 2));
+      s += p('M720,1600 Q860,1500 1000,1600 L980,1800 L740,1800 Z', C.sand, 11) + ln('M740,1610 Q860,1660 980,1610', C.rust, 9);
+      for (let i = 0; i < k + (v >= 0.5 ? 1 : 0); i++) s += `<ellipse cx="${790 + i * 36}" cy="${1600 - (i % 2) * 16}" rx="34" ry="24" fill="${C.cream}" stroke="${C.ink}" stroke-width="7"/>`;
+      s += limb(1300, -200, hx + 40, hy - 40, 90, C.skin) + circ(hx, hy, 62, C.skin, 10);
+      if (v >= 0.5) s += `<ellipse cx="${hx}" cy="${hy + 40}" rx="56" ry="36" fill="${C.cream}" stroke="${C.ink}" stroke-width="8"/>`;
+      return s;
+    } },
+
+  { d: 3.5, caps: ['Goliath laughs.', '"Am I a dog?"'], sfx: 'laugh',
+    cam: u => ({ s: lerp(1.05, 1.15, ease(u)), cx: 540, cy: 960, shake: 5 }),
+    draw: t => rays(540, 1000, C.sky, C.yellow, 22, t * 0.2)
+      + g(`translate(540,${980 + Math.abs(Math.sin(t * 9)) * -40}) scale(1.85) rotate(${Math.sin(t * 4.5) * 4})`,
+          goliathHead({ eyes: 'laugh', mouth: 0.5 + 0.5 * Math.abs(Math.sin(t * 9)) })) },
+
+  { d: 5, caps: ['"You come', 'with a sword.', 'I come in the name', 'of the Lord!"'],
+    cam: u => ({ s: lerp(1, 1.1, ease(u)), cx: 540, cy: 1060 }),
+    draw: (t, u) => valley({ ground: 1450 })
+      + g('translate(-40,1450) scale(0.75)', `<g opacity=".9">${goliathFull({ t, shadow: false })}</g>`)
+      + `<rect ${BIG} fill="${C.dusk}" opacity=".35"/>`
+      + g('translate(660,1700) scale(1.6)', davidFull({ mood: 'determined', staff: true, sling: true, armR: 6, armL: -6,
+          mouth: u < 0.95 ? Math.abs(Math.sin(t * 9)) * 0.7 : 0 })) },
+
+  { d: 3, caps: ['David runs', 'toward the giant.'], sfx: 'runsteps',
+    cam: u => ({ s: 1, cx: 540, cy: 1000 }),
+    draw: (t, u) => valley({ ground: 1460 })
+      + g('translate(800,1460) scale(0.55)', goliathFull({ t }))
+      + [0, 1, 2].map(i => circ(lerp(140, 520, u) - 90 - i * 55, 1470 - i * 10, 22 + i * 8, C.cream, 6, 'opacity=".8"')).join('')
+      + g(`translate(${lerp(140, 520, u)},1480) scale(0.5)`, davidFull({ walk: t * 18, run: true, mood: 'determined', sling: true })) },
+
+  { d: 2.5, caps: ['The sling spins...'], sfx: 'whoosh',
+    cam: u => ({ s: lerp(1, 1.06, u), cx: 540, cy: 960 }),
+    draw: t => {
+      const hx = 640, hy = 760, th = t * 22, R = 280;
+      const px = hx + R * Math.cos(th), py = hy + R * Math.sin(th);
+      let s = rays(hx, hy, C.rust, C.sky, 26, t);
+      s += `<circle cx="${hx}" cy="${hy}" r="${R}" fill="none" stroke="${C.cream}" stroke-width="40" opacity=".35"/>`;
+      s += `<path d="M${hx + R * Math.cos(th - 1.4)},${hy + R * Math.sin(th - 1.4)} A${R},${R} 0 0,1 ${px},${py}" fill="none" stroke="${C.cream}" stroke-width="26" stroke-linecap="round" opacity=".8"/>`;
+      s += g('translate(360,1330) scale(1.7)', davidHead({ mood: 'determined', look: 1 }));
+      s += limb(520, 1600, hx, hy + 30, 80, C.skin) + p(`M${hx - 160},1700 L${hx - 40},1520 L${hx + 120},1700 Z`, C.teal, 11);
+      s += circ(hx, hy, 52, C.skin, 10);
+      s += ln(`M${hx},${hy} L${px},${py}`, C.ink, 9) + circ(px, py, 38, C.rust, 8);
+      return s;
+    } },
+
+  { d: 2, caps: ['One stone.'], sfx: 'fly',
+    cam: u => ({ s: 1, cx: 540, cy: 960, shake: 3 }),
+    draw: (t, u) => fill(C.sky) + `<rect x="-500" y="1300" width="2080" height="1200" fill="${C.rust}" opacity=".3"/>`
+      + [0, 1, 2, 3, 4].map(i => cloud(((i * 420 - t * 2200) % 2100 + 2100) % 2100 - 400, 300 + i * 300, 0.9 + (i % 2) * 0.5)).join('')
+      + [0, 1, 2, 3, 4, 5].map(i => ln(`M${380 - i * 20 - (t * 900 % 80)},${860 + i * 40} l-${320 + i * 50},0`, C.ink, 14 - i)).join('')
+      + g(`translate(560,960) rotate(${t * 900})`, `<ellipse rx="150" ry="108" fill="${C.sand}" stroke="${C.ink}" stroke-width="14"/>` + `<ellipse cx="-30" cy="-25" rx="70" ry="40" fill="${C.cream}"/>` + ln('M-50,50 q80,0 110,-60', C.rust, 16)) },
+
+  { d: 2, caps: ['Right on target.'], sfx: 'impact',
+    cam: u => ({ s: 1.02, cx: 540, cy: 960, shake: u > 0.2 ? 26 * (1 - u) : 0 }),
+    draw: (t, u) => {
+      const hit = u >= 0.2;
+      let s = fill(C.sky) + rays(540, 958, C.sky, C.rust, 20);
+      s += g('translate(540,1150) scale(2.4)', goliathHead({ eyes: hit ? 'dizzy' : 'angry', bump: hit, mouth: hit ? 0.25 : 0 }));
+      if (!hit) {
+        const v = u / 0.2;
+        s += g(`translate(${lerp(-100, 540, v)},${lerp(1300, 958, v)}) scale(${lerp(0.4, 1, v)})`, `<ellipse rx="70" ry="50" fill="${C.cream}" stroke="${C.ink}" stroke-width="10"/>`);
+      } else if (u < 0.55) {
+        let st = 'M';
+        for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, r = i % 2 ? 90 : 260; st += `${540 + r * Math.cos(a)},${958 + r * Math.sin(a)} `; }
+        s += p(st + 'Z', C.yellow, 12);
+      }
+      if (hit) for (let i = 0; i < 3; i++) { const a = t * 6 + i * 2.1; s += p(`M0,-30 L9,-9 L30,-9 L13,5 L20,28 L0,14 L-20,28 L-13,5 L-30,-9 L-9,-9 Z`, C.yellow, 6, `transform="translate(${540 + 300 * Math.cos(a)},${700 + 60 * Math.sin(a)})"`); }
+      return s;
+    } },
+
+  { d: 4, caps: ['The giant', 'falls.'], sfx: 'fall',
+    cam: u => ({ s: 1, cx: 540, cy: 1000, shake: u > 0.42 && u < 0.8 ? 30 * (0.8 - u) / 0.38 : 0 }),
+    draw: (t, u) => {
+      const a = lerp(0, 86, easeIn(u / 0.42));
+      let s = valley({ ground: 1500 });
+      s += g(`translate(200,1500) rotate(${a}) scale(0.62)`, goliathFull({ t: 0, eyes: 'dizzy', bump: true, shadow: false }));
+      if (u > 0.42) {
+        const v = (u - 0.42) / 0.58;
+        for (let i = 0; i < 9; i++) {
+          const x = 280 + i * 105 + (i - 4) * 40 * v, sc = (0.5 + hash(i) * 0.5) * (0.5 + v * 0.9);
+          s += `<g opacity="${1 - v * 0.5}">${cloud(x, 1470 - v * 80 - hash(i + 2) * 60, sc)}</g>`;
+        }
+      }
+      return s;
+    } },
+
+  { d: 3.5, caps: ['Israel shouts', 'for joy!'], sfx: 'cheer',
+    cam: u => ({ s: lerp(1.08, 1, ease(u)), cx: 540, cy: 1080 }),
+    draw: t => rays(540, 1300, C.sky, C.yellow, 22, t * 0.3) + p('M-500,1560 L1580,1540 L1580,2420 L-500,2420 Z', C.sand, 12)
+      + g(`translate(230,1600) scale(1.05)`, soldier({ cheer: true, jump: -Math.abs(Math.sin(t * 7)) * 60 }))
+      + g(`translate(540,1640) scale(1.15)`, soldier({ cheer: true, jump: -Math.abs(Math.sin(t * 7 + 1)) * 60 }))
+      + g(`translate(850,1600) scale(1.05)`, soldier({ cheer: true, jump: -Math.abs(Math.sin(t * 7 + 2)) * 60 })) },
+
+  { d: 4.5, caps: ['The battle', 'belongs to the Lord.'], hold: true, sfx: 'chord',
+    cam: u => ({ s: lerp(1.12, 1, ease(u)), cx: 540, cy: 960 }),
+    draw: (t, u) => {
+      let s = fill(C.sky);
+      s += `<rect x="-500" y="-500" width="2080" height="1000" fill="${C.rust}" opacity=".5"/>`;
+      s += `<rect x="-500" y="500" width="2080" height="300" fill="${C.yellow}" opacity=".35"/>`;
+      s += circ(540, 1040, 330, C.cream, 0);
+      s += p('M-500,1250 Q540,980 1580,1250 L1580,2420 L-500,2420 Z', C.dusk, 12);
+      s += `<path d="M560,1080 L1580,1300 L1580,1380 Z" fill="${C.ink}" opacity=".35"/>`;
+      s += g('translate(540,1100) scale(0.58)', davidFull({ mood: 'happy', armL: 160, sling: true, staff: true, armR: 6, shadow: false }));
+      s += `<text x="540" y="300" text-anchor="middle" font-family="Inter Display, sans-serif" font-weight="900" font-size="64" letter-spacing="10" fill="${C.cream}" stroke="${C.ink}" stroke-width="12" paint-order="stroke" opacity="${ease(u * 3)}">1 SAMUEL 17</text>`;
+      return s;
+    } }
+];
+let acc = 0;
+shots.forEach(s => { s.start = acc; acc += s.d; });
+const DURATION = acc;
+
+/* ============ RENDERER ============ */
+const svg = document.getElementById('stage');
+const DEFS = `<defs>
+  <filter id="boil" x="-5%" y="-5%" width="110%" height="110%">
+    <feTurbulence id="boilT" type="fractalNoise" baseFrequency="0.018" numOctaves="2" seed="1"/>
+    <feDisplacementMap in="SourceGraphic" scale="7" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" seed="4"/>
+    <feColorMatrix values="0 0 0 0 0.11  0 0 0 0 0.08  0 0 0 0 0.07  0 0 0 0.55 -0.12"/>
+  </filter>
+  <radialGradient id="vig" cx="50%" cy="50%" r="75%">
+    <stop offset="60%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity=".45"/>
+  </radialGradient>
+</defs>`;
+
+function captionSVG(shot, lt) {
+  const n = shot.caps.length, seg = shot.d / n;
+  const i = Math.min(n - 1, Math.floor(lt / seg));
+  const text = shot.caps[i].toUpperCase();
+  const local = lt - i * seg;
+  const pop = local < 2 / FPS ? 1.14 : 1;
+  const fs = Math.min(104, Math.floor(1650 / Math.max(10, text.length)));
+  return `<g transform="translate(540,1470) scale(${pop})"><text id="cap" x="0" y="0" text-anchor="middle" dominant-baseline="middle"
+    font-family="Inter Display, Arial Black, sans-serif" font-weight="900" font-size="${fs}"
+    fill="${C.yellow}" stroke="${C.ink}" stroke-width="${Math.round(fs * 0.2)}" stroke-linejoin="round" paint-order="stroke">${text.replace(/&/g, '&amp;')}</text></g>`;
+}
+
+function renderAt(tRaw) {
+  const T = Math.min(DURATION - 1e-4, Math.max(0, tRaw));
+  const f = Math.floor(T * FPS), t = f / FPS; // 12 fps, hand-drawn feel
+  let shot = shots[shots.length - 1];
+  for (const s of shots) if (t >= s.start && t < s.start + s.d) { shot = s; break; }
+  const lt = t - shot.start, u = clamp(lt / shot.d);
+  const cam = shot.cam(u);
+  const sh = cam.shake || 0;
+  const sx = (hash(f * 3.1) - .5) * 2 * sh, sy = (hash(f * 7.7) - .5) * 2 * sh;
+  const camT = `translate(${540 + sx},${960 + sy}) scale(${cam.s}) translate(${-cam.cx},${-cam.cy})`;
+  svg.innerHTML = DEFS
+    + `<g filter="url(#boil)"><g transform="${camT}">${shot.draw(lt, u, f)}</g></g>`
+    + `<rect width="1080" height="1920" filter="url(#grain)" opacity=".5" style="mix-blend-mode:multiply"/>`
+    + `<rect width="1080" height="1920" fill="url(#vig)"/>`
+    + captionSVG(shot, lt);
+  svg.querySelector('#boilT').setAttribute('seed', String(1 + (Math.floor(f / 2) % 3)));
+  const cap = svg.querySelector('#cap'), w = cap.getComputedTextLength();
+  if (w > 880) { const fs = parseFloat(cap.getAttribute("font-size")) * 880 / w; cap.setAttribute('font-size', fs); cap.setAttribute('stroke-width', Math.round(fs * 0.2)); }
+}
+
+/* ============ SOUND (code only, no files) ============ */
+function buildAudio(ctx, t0) {
+  const out = ctx.createDynamicsCompressor(); out.connect(ctx.destination);
+  const master = ctx.createGain(); master.gain.value = 0.9; master.connect(out);
+  const nbuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const nd = nbuf.getChannelData(0); let seed = 7;
+  for (let i = 0; i < nd.length; i++) { seed = (seed * 16807) % 2147483647; nd[i] = seed / 1073741823.5 - 1; }
+  const env = (g, t, a, peak, d) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); };
+  function tone(type, f1, f2, t, a, peak, d, filt) {
+    const o = ctx.createOscillator(), gn = ctx.createGain(); o.type = type;
+    o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + a + d);
+    let node = o; if (filt) { const bq = ctx.createBiquadFilter(); bq.type = 'lowpass'; bq.frequency.value = filt; o.connect(bq); node = bq; }
+    node.connect(gn); gn.connect(master); env(gn, t, a, peak, d); o.start(t); o.stop(t + a + d + 0.05);
+  }
+  function noise(t, a, peak, d, type = 'lowpass', freq = 800, q = 1, f2) {
+    const s = ctx.createBufferSource(); s.buffer = nbuf; s.loop = true;
+    const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.setValueAtTime(freq, t); bq.Q.value = q;
+    if (f2) bq.frequency.exponentialRampToValueAtTime(f2, t + a + d);
+    const gn = ctx.createGain(); s.connect(bq); bq.connect(gn); gn.connect(master);
+    env(gn, t, a, peak, d); s.start(t); s.stop(t + a + d + 0.05);
+  }
+  const drum = (t, v = 1) => { tone('sine', 150, 42, t, 0.005, 0.9 * v, 0.4); noise(t, 0.002, 0.25 * v, 0.09, 'lowpass', 1200); };
+  // low drone bed
+  [55, 82.4].forEach(fq => { const o = ctx.createOscillator(), gn = ctx.createGain(); o.frequency.value = fq; o.connect(gn); gn.connect(master);
+    gn.gain.setValueAtTime(0.0001, t0); gn.gain.exponentialRampToValueAtTime(0.07, t0 + 2); gn.gain.setValueAtTime(0.07, t0 + DURATION - 6);
+    gn.gain.exponentialRampToValueAtTime(0.0001, t0 + DURATION); o.start(t0); o.stop(t0 + DURATION); });
+  shots.forEach(s => {
+    const t = t0 + s.start;
+    drum(t, s.start === 0 ? 0.7 : 1); // soft drum on every cut
+    switch (s.sfx) {
+      case 'shout': tone('sawtooth', 95, 70, t + 0.15, 0.08, 0.35, 1.6, 650); tone('square', 63, 50, t + 0.15, 0.08, 0.12, 1.6, 400); break;
+      case 'stomp': for (let k = 0; k < 4; k++) tone('sine', 90, 35, t + 0.3 + k * 0.8, 0.005, 0.8, 0.35); break;
+      case 'steps': for (let k = 0; k < 10; k++) noise(t + 0.2 + k * 0.33, 0.002, 0.18, 0.06, 'bandpass', 1800, 2); break;
+      case 'clank': [0.6, 1.9, 2.8].forEach(d => { tone('triangle', 1400, 900, t + d, 0.002, 0.18, 0.4); tone('triangle', 2100, 1500, t + d, 0.002, 0.1, 0.3); }); break;
+      case 'clinks': for (let k = 0; k < 5; k++) tone('sine', 2200 + k * 120, 1800, t + (k + 0.5) * 0.8, 0.002, 0.25, 0.25); break;
+      case 'laugh': for (let k = 0; k < 7; k++) tone('sawtooth', 150 - k * 5, 105, t + 0.2 + k * 0.38, 0.02, 0.32, 0.2, 900); break;
+      case 'runsteps': for (let k = 0; k < 12; k++) noise(t + 0.1 + k * 0.22, 0.002, 0.22, 0.05, 'bandpass', 1500, 2); break;
+      case 'whoosh': for (let k = 0; k < 6; k++) noise(t + 0.1 + k * 0.29, 0.08, 0.35, 0.18, 'bandpass', 500, 3, 1600); break;
+      case 'fly': noise(t + 0.05, 0.1, 0.3, 1.7, 'bandpass', 2400, 1.5, 500); break;
+      case 'impact': tone('sine', 1200, 180, t + 0.4, 0.002, 0.6, 0.12); tone('sine', 120, 40, t + 0.4, 0.003, 1, 0.5); noise(t + 0.4, 0.002, 0.5, 0.25, 'lowpass', 3000);
+                     for (let k = 0; k < 3; k++) tone('sine', 1800 + k * 300, 1700 + k * 300, t + 0.8 + k * 0.2, 0.01, 0.08, 0.2); break;
+      case 'fall': tone('sawtooth', 300, 60, t, 0.1, 0.12, 1.6, 800); tone('sine', 70, 25, t + 1.68, 0.005, 1.2, 1.4); noise(t + 1.68, 0.01, 0.8, 1.8, 'lowpass', 400, 1, 120); break;
+      case 'cheer': noise(t + 0.05, 0.3, 0.35, 3.0, 'bandpass', 1100, 0.7);
+                    for (let k = 0; k < 5; k++) tone('sawtooth', 260 + k * 30, 330 + k * 30, t + 0.2 + k * 0.55, 0.03, 0.1, 0.35, 1400); break;
+      case 'chord': [261.6, 329.6, 392, 523.3].forEach((fq, i) => tone('sine', fq, fq * 0.999, t + 0.1 + i * 0.12, 0.6, 0.09, 3.4)); break;
+    }
+  });
+}
+async function exportWav() {
+  const sr = 44100, ctx = new OfflineAudioContext(2, Math.ceil(sr * DURATION), sr);
+  buildAudio(ctx, 0);
+  const buf = await ctx.startRendering();
+  const n = buf.length, L = buf.getChannelData(0), R = buf.getChannelData(1);
+  const ab = new ArrayBuffer(44 + n * 4), dv = new DataView(ab);
+  const ws = (o, s) => [...s].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+  ws(0, 'RIFF'); dv.setUint32(4, 36 + n * 4, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 2, true); dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr * 4, true); dv.setUint16(32, 4, true); dv.setUint16(34, 16, true); ws(36, 'data'); dv.setUint32(40, n * 4, true);
+  for (let i = 0, o = 44; i < n; i++, o += 4) {
+    dv.setInt16(o, Math.max(-1, Math.min(1, L[i])) * 32767, true); dv.setInt16(o + 2, Math.max(-1, Math.min(1, R[i])) * 32767, true);
+  }
+  let bin = ''; const u8 = new Uint8Array(ab);
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/* ============ PLAYER ============ */
+function fit() {
+  const wrap = document.getElementById('wrap');
+  const s = Math.min(innerWidth / 1080, innerHeight / 1920);
+  wrap.style.transform = `scale(${s}) translate(-540px,-960px)`;
+}
+addEventListener('resize', fit); fit();
+renderAt(0);
+document.getElementById('play').onclick = () => {
+  document.getElementById('ui').style.display = 'none';
+  const cd = document.getElementById('count'); cd.style.display = 'flex';
+  let n = 3; cd.textContent = n;
+  const iv = setInterval(() => {
+    n--; if (n > 0) { cd.textContent = n; return; }
+    clearInterval(iv); cd.style.display = 'none';
+    const ac = new AudioContext(); buildAudio(ac, ac.currentTime + 0.05);
+    const start = performance.now() + 50;
+    const loop = now => { const t = (now - start) / 1000; renderAt(t); if (t < DURATION) requestAnimationFrame(loop); };
+    requestAnimationFrame(loop); // plays once, then holds the last frame
+  }, 1000);
+};
+window.renderAt = renderAt; window.exportWav = exportWav; window.DURATION = DURATION; window.FPS = FPS;
+</script>
+</body>
+</html>

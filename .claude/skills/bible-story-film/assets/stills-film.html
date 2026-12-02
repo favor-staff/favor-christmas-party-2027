@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FILM TITLE</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0806;overflow:hidden;font-family:"Inter Display","Arial Black",sans-serif}
+  #wrap{position:absolute;left:50%;top:50%;width:1080px;height:1920px;transform-origin:0 0}
+  #stage{display:block;width:1080px;height:1920px;background:#000}
+  #ui{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+  #play{font:900 90px "Inter Display",sans-serif;padding:30px 90px;border:8px solid #fff8ec;border-radius:24px;background:#c0602a;color:#fff8ec;cursor:pointer}
+  #count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font:900 420px "Inter Display",sans-serif;color:#fff8ec;-webkit-text-stroke:14px #2a160c;background:rgba(0,0,0,.4)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <svg id="stage" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1080 1920" width="1080" height="1920"></svg>
+  <div id="ui"><button id="play">▶ PLAY</button></div>
+  <div id="count"></div>
+</div>
+<script>
+/* =====================================================================
+   FILM DATA — the only part you normally edit.
+   Images are paths relative to this file (PNG/JPG/WebP, ideally 1080x1920 or larger, 9:16).
+   move: start/end camera as {s: zoom, x, y} offsets in stage pixels (x>0 moves the picture right),
+         or a preset: push_in, pull_out, pan_left, pan_right, tilt_up, tilt_down, hold, slow_push
+   layers (optional, for parallax): [{img, depth}] drawn over the base; depth 0 = background, 1 = moves
+         1x the camera, 1.6 = foreground moves faster. Use PNGs with transparency.
+   fx: any of shake, flash_in, impact@<sec>, dust, embers, sparkle, rays, speedlines, focuslines,
+       rain, warm, cool, dark, glow, bounce, wobble
+   music: mood for this shot's score: tense | calm | playful | wonder | triumphant | silent
+   sfx: names from the SFX list in buildAudio() (drum hits on cuts are automatic)
+   caps: caption chunks, shown evenly across the shot. Wrap spoken lines in "quotes" to colour them.
+   ===================================================================== */
+const FILM = {
+  title: 'FILM TITLE',
+  endCard: { text: 'THE BATTLE BELONGS TO THE LORD', ref: '1 SAMUEL 17:47' }, // shown over the last shot, or null
+  captionStyle: { fill: '#fff8ec', quote: '#ffd166', stroke: '#2a160c' },
+  shots: [
+    { img: 'shots/01.png', d: 3, move: 'push_in', fx: ['dust'], music: 'calm', sfx: [], caps: ['Every morning,', 'a giant shouts'] },
+  ]
+};
+
+/* ============================ ENGINE ============================ */
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ease = u => { u = clamp(u); return u * u * (3 - 2 * u); };
+const easeOut = u => 1 - (1 - clamp(u)) ** 3;
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const PRESETS = {
+  push_in: [{ s: 1.0 }, { s: 1.14 }], slow_push: [{ s: 1.02 }, { s: 1.08 }], pull_out: [{ s: 1.16 }, { s: 1.0 }],
+  pan_left: [{ s: 1.15, x: 70 }, { s: 1.15, x: -70 }], pan_right: [{ s: 1.15, x: -70 }, { s: 1.15, x: 70 }],
+  tilt_up: [{ s: 1.15, y: -110 }, { s: 1.15, y: 110 }], tilt_down: [{ s: 1.15, y: 110 }, { s: 1.15, y: -110 }],
+  hold: [{ s: 1.04 }, { s: 1.04 }]
+};
+let acc = 0; FILM.shots.forEach(s => { s.start = acc; acc += s.d; });
+const DURATION = acc;
+const svg = document.getElementById('stage');
+const DEFS = `<defs>
+<radialGradient id="vig" cx="50%" cy="50%" r="72%"><stop offset="58%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity=".5"/></radialGradient>
+<radialGradient id="sun"><stop offset="0" stop-color="#fff6d8" stop-opacity=".9"/><stop offset="1" stop-color="#fff6d8" stop-opacity="0"/></radialGradient>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
+<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="SEED"/><feColorMatrix values="0 0 0 0 .2  0 0 0 0 .14  0 0 0 0 .1  0 0 0 -1.2 .8"/></filter>
+<filter id="impact"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="discrete" tableValues="1 1 0 0"/><feFuncG type="discrete" tableValues="1 1 0 0"/><feFuncB type="discrete" tableValues="1 1 0 0"/></feComponentTransfer></filter>
+</defs>`;
+
+function cam(shot, u) {
+  let m = shot.move || 'slow_push'; if (typeof m === 'string') m = PRESETS[m] || PRESETS.slow_push;
+  const e = (shot.ease === 'linear' ? clamp(u) : ease(u)), a = m[0], b = m[1];
+  return { s: lerp(a.s ?? 1, b.s ?? 1, e), x: lerp(a.x ?? 0, b.x ?? 0, e), y: lerp(a.y ?? 0, b.y ?? 0, e) };
+}
+const img = (href, extra = '') => `<image href="${href}" x="0" y="0" width="1080" height="1920" preserveAspectRatio="xMidYMid slice" ${extra}/>`;
+function fxLayer(name, t, u, f) {
+  let s = '';
+  if (name === 'dust' || name === 'embers' || name === 'sparkle') {
+    const n = name === 'dust' ? 40 : 30, col = name === 'embers' ? '#ffb35a' : name === 'sparkle' ? '#fffbe6' : '#fff2d0';
+    for (let i = 0; i < n; i++) {
+      const sp = name === 'embers' ? 70 + hash(i) * 110 : 12 + hash(i) * 25;
+      const x = (hash(i * 3) * 1200 - 60 + Math.sin(t * .8 + i) * 40 + t * (name === 'dust' ? 18 : 0)) % 1140;
+      const y = name === 'embers' ? 2000 - ((t * sp + hash(i * 5) * 2100) % 2100) : (hash(i * 5) * 1920 + Math.sin(t * .6 + i * 2) * 30);
+      const r = name === 'sparkle' ? 2 + 4 * Math.abs(Math.sin(t * 3 + i)) : 1.5 + hash(i * 7) * 3.5;
+      s += `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" opacity="${.35 + hash(i * 11) * .5}"/>`;
+    }
+    return `<g filter="url(#glow)">${s}</g>`;
+  }
+  if (name === 'rays') { for (let i = 0; i < 7; i++) { const x = 300 + i * 120 + Math.sin(t * .5 + i) * 20; s += `<path d="M${x},-100 L${x + 60},-100 L${x + 420},2000 L${x + 160},2000 Z" fill="#fff6d8"/>`; } return `<g opacity=".16" filter="url(#blur8)" style="mix-blend-mode:screen">${s}</g>`; }
+  if (name === 'speedlines') { for (let i = 0; i < 30; i++) { const y = hash(i + f * 5) * 1920, x = hash(i * 9 + f) * 1400 - 300, w = 300 + hash(i * 2 + f) * 700; s += `<rect x="${x}" y="${y}" width="${w}" height="${2 + hash(i) * 5}" fill="#fff" rx="3"/>`; } return `<g opacity=".55">${s}</g>`; }
+  if (name === 'focuslines') { for (let i = 0; i < 70; i++) { const a = i / 70 * Math.PI * 2 + hash(i + f) * .08, w = .005 + hash(i * 3 + f) * .01, r = 520 + hash(i * 7 + f) * 240, R = 2200; s += `<path d="M${540 + r * Math.cos(a)},${960 + r * Math.sin(a)} L${540 + R * Math.cos(a - w)},${960 + R * Math.sin(a - w)} L${540 + R * Math.cos(a + w)},${960 + R * Math.sin(a + w)} Z" fill="#fff"/>`; } return `<g opacity=".7">${s}</g>`; }
+  if (name === 'rain') { for (let i = 0; i < 90; i++) { const x = (hash(i) * 1300 + t * 200) % 1300 - 100, y = (hash(i * 3) * 2100 + t * 1600) % 2100 - 100; s += `<path d="M${x},${y} l-14,60" stroke="#dfefff" stroke-width="2.5" opacity=".5"/>`; } return s; }
+  if (name === 'warm') return `<rect width="1080" height="1920" fill="#ffb060" opacity=".14" style="mix-blend-mode:soft-light"/>`;
+  if (name === 'cool') return `<rect width="1080" height="1920" fill="#4060c0" opacity=".2" style="mix-blend-mode:soft-light"/>`;
+  if (name === 'dark') return `<rect width="1080" height="1920" fill="#120818" opacity=".35" style="mix-blend-mode:multiply"/>`;
+  if (name === 'glow') return `<ellipse cx="540" cy="900" rx="600" ry="700" fill="url(#sun)" opacity=".35" style="mix-blend-mode:screen"/>`;
+  return '';
+}
+function caption(shot, lt) {
+  if (!shot.caps || !shot.caps.length) return '';
+  const n = shot.caps.length, seg = shot.d / n, i = Math.min(n - 1, Math.floor(lt / seg));
+  const raw = shot.caps[i], quoted = /["“”]/.test(raw), k = clamp((lt - i * seg) / .12), cs = FILM.captionStyle;
+  const text = raw.toUpperCase().replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const fs = Math.min(100, Math.floor(1650 / Math.max(10, raw.length)));
+  return `<g transform="translate(540,1500) scale(${lerp(1.15, 1, easeOut(k))})" opacity="${k}"><text id="cap" text-anchor="middle" dominant-baseline="middle" font-family="Inter Display, Arial Black, sans-serif" font-weight="900" font-size="${fs}" fill="${quoted ? cs.quote : cs.fill}" stroke="${cs.stroke}" stroke-width="${Math.round(fs * .22)}" stroke-linejoin="round" paint-order="stroke">${text}</text></g>`;
+}
+function renderAt(tRaw) {
+  const t = clamp(tRaw, 0, DURATION - 1e-4), f = Math.floor(t * 12);
+  let idx = FILM.shots.length - 1; for (let i = 0; i < FILM.shots.length; i++) { const s = FILM.shots[i]; if (t >= s.start && t < s.start + s.d) { idx = i; break; } }
+  const shot = FILM.shots[idx], lt = t - shot.start, u = clamp(lt / shot.d), fx = shot.fx || [];
+  const c = cam(shot, u);
+  let shX = 0, shY = 0;
+  if (fx.includes('shake')) { shX = (hash(f * 3.1) - .5) * 22; shY = (hash(f * 7.7) - .5) * 22; }
+  const imp = fx.find(x => x.startsWith('impact@')); const impT = imp ? +imp.split('@')[1] : -1;
+  if (impT >= 0 && lt > impT) { const k = Math.max(0, 1 - (lt - impT) / .8); shX += (hash(f * 5.3) - .5) * 60 * k; shY += (hash(f * 2.9) - .5) * 60 * k; }
+  if (fx.includes('bounce')) shY += -Math.abs(Math.sin(t * 9)) * 18;
+  const rotZ = fx.includes('wobble') ? Math.sin(t * 5) * 1.5 : 0;
+  const T = (depth = 1) => `translate(${540 + (c.x + shX) * depth},${960 + (c.y + shY) * depth}) rotate(${rotZ * depth}) scale(${1 + (c.s - 1) * depth}) translate(-540,-960)`;
+  let scene = g(T(1), img(shot.img));
+  (shot.layers || []).forEach(l => { scene += g(T(l.depth ?? 1), img(l.img)); });
+  fx.forEach(n => { scene += fxLayer(n, t, u, f); });
+  if (impT >= 0 && lt >= impT && lt < impT + .12) scene = `<g filter="url(#impact)">${scene}</g>`;
+  let over = '';
+  if (impT >= 0 && lt >= impT + .12 && lt < impT + .5) over += `<rect width="1080" height="1920" fill="#fff" opacity="${1 - (lt - impT - .12) / .38}"/>`;
+  // crossfade from previous shot
+  if (shot.transition === 'fade' && idx > 0 && lt < .35) { const p = FILM.shots[idx - 1]; over = g(`translate(540,960) scale(${cam(p, 1).s}) translate(-540,-960)`, img(p.img), `opacity="${1 - lt / .35}"`) + over; }
+  if (fx.includes('flash_in') && lt < .15) over += `<rect width="1080" height="1920" fill="#fff" opacity="${1 - lt / .15}"/>`;
+  let end = '';
+  if (FILM.endCard && idx === FILM.shots.length - 1) {
+    const k = ease((lt - .4) / 1.2), words = FILM.endCard.text.split(' ');
+    // wrap into lines of <= 16 characters, size to the longest line so nothing runs off the edge
+    const lines = []; words.forEach(w => { const l = lines[lines.length - 1]; if (l && (l + ' ' + w).length <= 16) lines[lines.length - 1] = l + ' ' + w; else lines.push(w); });
+    const fs = Math.min(92, Math.floor(1500 / Math.max(...lines.map(l => l.length), 8))), y0 = 300;
+    end = `<g opacity="${k}">` + lines.map((l, n) => `<text x="540" y="${y0 + n * fs * 1.05}" text-anchor="middle" font-family="Inter Display,sans-serif" font-weight="900" font-size="${fs}" fill="#fff8ec" stroke="#2a160c" stroke-width="${Math.round(fs * .2)}" stroke-linejoin="round" paint-order="stroke">${l}</text>`).join('')
+      + `<text x="540" y="${y0 + lines.length * fs * 1.05 + 10}" text-anchor="middle" font-family="Inter Display,sans-serif" font-weight="600" font-size="40" letter-spacing="8" fill="#fff8ec" stroke="#2a160c" stroke-width="8" paint-order="stroke">${FILM.endCard.ref || ''}</text></g>`;
+  }
+  svg.innerHTML = DEFS.replace('SEED', String(f % 4)) + scene + `<rect width="1080" height="1920" filter="url(#grain)" opacity=".35"/><rect width="1080" height="1920" fill="url(#vig)"/>` + over + end + caption(shot, lt);
+  const cap = svg.querySelector('#cap');
+  if (cap) { const w = cap.getComputedTextLength(); if (w > 900) { const fs = parseFloat(cap.getAttribute('font-size')) * 900 / w; cap.setAttribute('font-size', fs); cap.setAttribute('stroke-width', Math.round(fs * .22)); } }
+}
+function g(t, inner, extra = '') { return `<g transform="${t}" ${extra}>${inner}</g>`; }
+async function whenReady() {
+  const srcs = new Set(); FILM.shots.forEach(s => { srcs.add(s.img); (s.layers || []).forEach(l => srcs.add(l.img)); });
+  await Promise.all([...srcs].map(src => new Promise(res => { const im = new Image(); im.onload = im.onerror = () => { if (!im.naturalWidth) console.error('missing image ' + src); res(); }; im.src = src; })));
+  renderAt(0);
+}
+
+/* ============================ SCORE + SFX (code only) ============================ */
+function buildAudio(ctx, t0) {
+  const comp = ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+  const master = ctx.createGain(); master.gain.value = .85; master.connect(comp);
+  const rv = ctx.createConvolver(), ir = ctx.createBuffer(2, ctx.sampleRate * 2.2, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let sd = 3 + c; for (let i = 0; i < d.length; i++) { sd = (sd * 16807) % 2147483647; d[i] = (sd / 1073741823.5 - 1) * Math.pow(1 - i / d.length, 3); } }
+  rv.buffer = ir; const rvG = ctx.createGain(); rvG.gain.value = .3; rv.connect(rvG); rvG.connect(master);
+  const bus = ctx.createGain(); bus.connect(master); bus.connect(rv);
+  const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), nd = nb.getChannelData(0); let sd = 7;
+  for (let i = 0; i < nd.length; i++) { sd = (sd * 16807) % 2147483647; nd[i] = sd / 1073741823.5 - 1; }
+  const env = (gn, t, a, pk, d) => { gn.gain.setValueAtTime(.0001, t); gn.gain.exponentialRampToValueAtTime(pk, t + a); gn.gain.exponentialRampToValueAtTime(.0001, t + a + d); };
+  function tone(type, f1, f2, t, a, pk, d, lp) { const o = ctx.createOscillator(), gn = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + a + d); let n = o; if (lp) { const bq = ctx.createBiquadFilter(); bq.type = 'lowpass'; bq.frequency.value = lp; o.connect(bq); n = bq; } n.connect(gn); gn.connect(bus); env(gn, t, a, pk, d); o.start(t); o.stop(t + a + d + .05); }
+  function noise(t, a, pk, d, type = 'lowpass', fq = 800, q = 1, f2) { const s = ctx.createBufferSource(); s.buffer = nb; s.loop = true; const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.setValueAtTime(fq, t); bq.Q.value = q; if (f2) bq.frequency.exponentialRampToValueAtTime(f2, t + a + d); const gn = ctx.createGain(); s.connect(bq); bq.connect(gn); gn.connect(bus); env(gn, t, a, pk, d); s.start(t); s.stop(t + a + d + .05); }
+  function pad(freqs, t, d, pk, lp) { freqs.forEach(fq => [-6, 6].forEach(dt => { const o = ctx.createOscillator(), gn = ctx.createGain(), bq = ctx.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = fq; o.detune.value = dt; bq.type = 'lowpass'; bq.frequency.value = lp; o.connect(bq); bq.connect(gn); gn.connect(bus); gn.gain.setValueAtTime(.0001, t); gn.gain.exponentialRampToValueAtTime(pk, t + Math.min(.6, d / 3)); gn.gain.setValueAtTime(pk, t + d - .3); gn.gain.exponentialRampToValueAtTime(.0001, t + d + .3); o.start(t); o.stop(t + d + .4); })); }
+  const taiko = (t, v = 1) => { tone('sine', 120, 38, t, .004, v, .6); noise(t, .002, .35 * v, .12, 'lowpass', 900); };
+  const hit = (t, v = 1) => { tone('sine', 160, 40, t, .004, .8 * v, .45); noise(t, .002, .2 * v, .08, 'lowpass', 1500); };
+  const MOOD = {
+    tense: { chord: [73.4, 110, 146.8, 174.6], pk: .035, lp: 800 },
+    calm: { chord: [98, 146.8, 196, 246.9], pk: .025, lp: 1200 },
+    playful: { chord: [130.8, 196, 261.6, 329.6], pk: .018, lp: 1600 },
+    wonder: { chord: [87.3, 130.8, 174.6, 220, 329.6], pk: .03, lp: 1500 },
+    triumphant: { chord: [73.4, 110, 146.8, 185, 220, 293.7], pk: .04, lp: 1900 }
+  };
+  const PENT = [523.3, 587.3, 659.3, 784, 880, 1046.5];
+  // group consecutive shots with the same mood into one pad
+  let i = 0; const S = FILM.shots;
+  while (i < S.length) {
+    const m = S[i].music || 'calm'; let j = i; while (j + 1 < S.length && (S[j + 1].music || 'calm') === m) j++;
+    const a = t0 + S[i].start, b = t0 + S[j].start + S[j].d;
+    if (MOOD[m]) pad(MOOD[m].chord, a, b - a, MOOD[m].pk, MOOD[m].lp);
+    if (m === 'tense') for (let t = a; t < b - .05; t += .6) taiko(t, .5);
+    if (m === 'playful') for (let t = a, k = 0; t < b - .05; t += .25, k++) { if (k % 2 === 0 || hash(k) > .6) tone('triangle', PENT[Math.floor(hash(k * 3 + i) * 6)], PENT[0], t, .005, .09, .18); if (k % 4 === 0) tone('sine', 130.8, 65, t, .004, .35, .25); }
+    if (m === 'triumphant' || m === 'wonder') [587.3, 740, 880, 1174.7].forEach((fq, n) => tone('triangle', fq, fq, a + .1 + n * .18, .01, .1, 1.2));
+    i = j + 1;
+  }
+  const SFX = {
+    shout: t => { tone('sawtooth', 95, 62, t + .15, .08, .38, 1.8, 600); tone('square', 63, 48, t + .15, .08, .14, 1.8, 400); },
+    stomp: t => { for (let k = 0; k < 4; k++) taiko(t + .3 + k * .8, 1); },
+    steps: t => { for (let k = 0; k < 10; k++) noise(t + .2 + k * .33, .002, .12, .05, 'bandpass', 1800, 2); },
+    runsteps: t => { for (let k = 0; k < 12; k++) noise(t + .1 + k * .22, .002, .2, .05, 'bandpass', 1500, 2); },
+    sting: t => { tone('sawtooth', 220, 230, t + .3, .005, .25, .5, 3000); tone('sawtooth', 311, 320, t + .3, .005, .2, .5, 3000); },
+    rise: t => noise(t, 3, .25, .3, 'bandpass', 300, 2, 3000),
+    whoosh: t => noise(t + .05, .08, .4, .25, 'bandpass', 500, 3, 2500),
+    swish: t => noise(t + .1, .1, .3, .3, 'bandpass', 600, 2, 3000),
+    clank: t => [.3, 1.1].forEach(d => { tone('triangle', 1400, 900, t + d, .002, .18, .4); tone('triangle', 2100, 1500, t + d, .002, .1, .3); }),
+    clink: t => tone('sine', 2300, 2000, t + .3, .002, .22, .5),
+    chime: t => [1046.5, 1318.5, 1568].forEach((fq, n) => tone('sine', fq, fq, t + .1 + n * .1, .005, .12, .9)),
+    laugh: t => { for (let k = 0; k < 6; k++) tone('sawtooth', 150 - k * 5, 105, t + .2 + k * .36, .02, .3, .2, 900); },
+    crowd: t => noise(t + .05, .4, .22, 2.5, 'bandpass', 900, .6),
+    cheer: t => { noise(t + .05, .3, .35, 3, 'bandpass', 1100, .7); for (let k = 0; k < 5; k++) tone('sawtooth', 260 + k * 30, 330 + k * 30, t + .2 + k * .55, .03, .08, .35, 1400); },
+    gasp: t => noise(t + .1, .15, .25, .5, 'bandpass', 1400, 1.5, 700),
+    crunch: t => { for (let k = 0; k < 4; k++) noise(t + .2 + k * .12, .002, .3, .06, 'highpass', 2500, 1); },
+    slurp: t => noise(t + .2, .05, .2, .7, 'bandpass', 900, 6, 2400),
+    pop: t => tone('sine', 400, 1400, t + .2, .002, .4, .08),
+    boing: t => { const o = ctx.createOscillator(), gn = ctx.createGain(), l = ctx.createOscillator(), lg = ctx.createGain(); o.type = 'triangle'; o.frequency.value = 220; l.frequency.value = 12; lg.gain.value = 60; l.connect(lg); lg.connect(o.frequency); o.connect(gn); gn.connect(bus); env(gn, t + .2, .005, .35, .6); o.start(t + .2); l.start(t + .2); o.stop(t + .9); l.stop(t + .9); },
+    door: t => { tone('sine', 90, 40, t + .05, .003, 1, .4); noise(t + .05, .002, .5, .2, 'lowpass', 1200); },
+    crash: t => { noise(t + .1, .002, .8, .9, 'lowpass', 3000, 1, 300); tone('sine', 80, 30, t + .1, .003, 1, .8); },
+    dig: t => { for (let k = 0; k < 6; k++) noise(t + .15 + k * .4, .002, .35, .12, 'bandpass', 700, 1.5); },
+    rope: t => noise(t + .1, .3, .12, 1.8, 'bandpass', 2400, 4, 1800),
+    pause: t => [880, 660, 880, 1320].forEach((fq, n) => tone('square', fq, fq, t + .2 + n * .12, .003, .06, .09, 4000)),
+    gamebeeps: t => { for (let k = 0; k < 10; k++) tone('square', PENT[Math.floor(hash(k) * 6)] / 2, PENT[0] / 2, t + k * .2, .003, .05, .08, 3500); },
+    impact: t => { tone('sine', 1300, 160, t, .002, .7, .14); tone('sine', 110, 30, t, .003, 1.2, .9); noise(t, .002, .7, .4, 'lowpass', 4000); },
+    fall: t => { tone('sawtooth', 300, 50, t, .1, .1, 1.6, 700); tone('sine', 70, 22, t + 1.6, .005, 1.4, 1.6); noise(t + 1.6, .01, .9, 2, 'lowpass', 500, 1, 100); },
+    chord: t => [293.7, 370, 440, 587.3].forEach((fq, n) => tone('sine', fq, fq, t + .1 + n * .12, .6, .09, 3.6)),
+  };
+  S.forEach((s, k) => {
+    const t = t0 + s.start; if (k > 0 && s.cutHit !== false) hit(t, .8);
+    (s.sfx || []).forEach(name => { const [nm, at] = name.split('@'); (SFX[nm] || (() => console.warn('no sfx ' + nm)))(t + (+at || 0)); });
+    const imp = (s.fx || []).find(x => x.startsWith('impact@')); if (imp) SFX.impact(t + +imp.split('@')[1]);
+  });
+}
+async function exportWav() {
+  const sr = 44100, ctx = new OfflineAudioContext(2, Math.ceil(sr * DURATION), sr); buildAudio(ctx, 0);
+  const buf = await ctx.startRendering(), n = buf.length, L = buf.getChannelData(0), R = buf.getChannelData(1);
+  const ab = new ArrayBuffer(44 + n * 4), dv = new DataView(ab), ws = (o, s) => [...s].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+  ws(0, 'RIFF'); dv.setUint32(4, 36 + n * 4, true); ws(8, 'WAVE'); ws(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 2, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * 4, true); dv.setUint16(32, 4, true); dv.setUint16(34, 16, true); ws(36, 'data'); dv.setUint32(40, n * 4, true);
+  for (let i = 0, o = 44; i < n; i++, o += 4) { dv.setInt16(o, clamp(L[i], -1, 1) * 32767, true); dv.setInt16(o + 2, clamp(R[i], -1, 1) * 32767, true); }
+  let bin = ''; const u8 = new Uint8Array(ab); for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/* ============================ PLAYER ============================ */
+function fit() { const s = Math.min(innerWidth / 1080, innerHeight / 1920); document.getElementById('wrap').style.transform = `scale(${s}) translate(-540px,-960px)`; }
+addEventListener('resize', fit); fit(); whenReady();
+document.getElementById('play').onclick = () => {
+  document.getElementById('ui').style.display = 'none';
+  const cd = document.getElementById('count'); cd.style.display = 'flex'; let n = 3; cd.textContent = n;
+  const iv = setInterval(() => { n--; if (n > 0) { cd.textContent = n; return; } clearInterval(iv); cd.style.display = 'none';
+    const ac = new AudioContext(); buildAudio(ac, ac.currentTime + .05); const start = performance.now() + 50;
+    const loop = now => { const t = (now - start) / 1000; renderAt(t); if (t < DURATION) requestAnimationFrame(loop); }; requestAnimationFrame(loop); }, 1000);
+};
+Object.assign(window, { renderAt, exportWav, whenReady, DURATION });
+</script>
+</body>
+</html>
