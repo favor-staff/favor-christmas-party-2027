@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>David &amp; Goliath — anime cut</title>
+<style>
+  html,body{margin:0;height:100%;background:#07050c;overflow:hidden;font-family:"Inter Display","Arial Black",sans-serif}
+  #wrap{position:absolute;left:50%;top:50%;width:1080px;height:1920px;transform-origin:0 0}
+  #stage{display:block;width:1080px;height:1920px;background:#120a1e}
+  #ui{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+  #play{font:900 90px "Inter Display",sans-serif;padding:30px 90px;border:8px solid #fff;border-radius:24px;background:#c0263a;color:#fff;cursor:pointer;box-shadow:0 0 60px #ff5a3a}
+  #count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font:900 420px "Inter Display",sans-serif;color:#fff;-webkit-text-stroke:14px #120a1e;background:rgba(0,0,0,.45)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920"></svg>
+  <div id="ui"><button id="play">▶ PLAY</button></div>
+  <div id="count"></div>
+</div>
+<script>
+/* ================= PALETTE ================= */
+const L = '#1a1020';          // line art
+const K = {
+  skin:'#f6cfa8', skinS:'#dd9d7a', skinD:'#b8705a',
+  gskin:'#c98a64', gskinS:'#8e5440', gskinD:'#4a2630',
+  hair:'#6e2418', hairM:'#a63a24', hairH:'#ec7a50',
+  teal:'#2aa3b0', tealS:'#1a6a7a', tealH:'#7fe0e0',
+  leather:'#6b3d1e', leatherS:'#3e2010',
+  cape:'#b3202e', capeS:'#6e0f1e',
+  beard:'#17101f', beardH:'#3e3a66',
+  gold:'#ffd84a', white:'#fffaf4', ink:'#120a1e'
+};
+
+/* ================= HELPERS ================= */
+let UID = 0; const uid = () => 'u' + (UID++);
+const p = (d, fill, sw = 5, extra = '') => `<path d="${d}" fill="${fill}" stroke="${L}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`;
+const f0 = (d, fill, extra = '') => `<path d="${d}" fill="${fill}" ${extra}/>`;
+const ln = (d, c = L, sw = 4, extra = '') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const g = (t, inner, extra = '') => `<g transform="${t}" ${extra}>${inner}</g>`;
+const circ = (x, y, r, fill, sw = 0, extra = '') => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" ${sw ? `stroke="${L}" stroke-width="${sw}"` : ''} ${extra}/>`;
+const ell = (x, y, rx, ry, fill, sw = 0, extra = '') => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}" ${sw ? `stroke="${L}" stroke-width="${sw}"` : ''} ${extra}/>`;
+const mir = s => g('scale(-1,1)', s);
+const lerp = (a, b, u) => a + (b - a) * u;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = u => { u = clamp(u); return u * u * (3 - 2 * u); };
+const easeOut = u => 1 - (1 - clamp(u)) ** 3;
+const easeIn = u => clamp(u) ** 2.6;
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function rot(px, py, cx, cy, deg) { const a = deg * Math.PI / 180, dx = px - cx, dy = py - cy; return [cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)]; }
+const BIG = 'x="-700" y="-700" width="2480" height="3320"';
+const fill = c => `<rect ${BIG} fill="${c}"/>`;
+const tint = (c, o, mode = 'normal') => `<rect ${BIG} fill="${c}" opacity="${o}" style="mix-blend-mode:${mode}"/>`;
+
+/* ================= DEFS (gradients, filters) ================= */
+const DEFS = `<defs>
+<linearGradient id="gDusk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0828"/><stop offset=".32" stop-color="#3d1a58"/><stop offset=".56" stop-color="#b23a64"/><stop offset=".74" stop-color="#f47a45"/><stop offset=".9" stop-color="#ffc977"/><stop offset="1" stop-color="#ffe7b0"/></linearGradient>
+<linearGradient id="gDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6fd0"/><stop offset=".55" stop-color="#7fc0f2"/><stop offset="1" stop-color="#ffeec8"/></linearGradient>
+<linearGradient id="gDawn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a6fd8"/><stop offset=".45" stop-color="#f4a0b8"/><stop offset=".75" stop-color="#ffd38a"/><stop offset="1" stop-color="#fff4d6"/></linearGradient>
+<linearGradient id="gNight" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05030d"/><stop offset=".6" stop-color="#2a0f3a"/><stop offset="1" stop-color="#7a1f3a"/></linearGradient>
+<linearGradient id="gBronze" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#fff4c2"/><stop offset=".25" stop-color="#f2c14e"/><stop offset=".65" stop-color="#c47f28"/><stop offset="1" stop-color="#6e3a12"/></linearGradient>
+<linearGradient id="gBronzeD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d89a3a"/><stop offset="1" stop-color="#5a2c0e"/></linearGradient>
+<linearGradient id="gWater" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fb4c8"/><stop offset=".5" stop-color="#1b7590"/><stop offset="1" stop-color="#0b3550"/></linearGradient>
+<linearGradient id="gGround" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8b67a"/><stop offset="1" stop-color="#8a5634"/></linearGradient>
+<linearGradient id="gGroundD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a3f52"/><stop offset="1" stop-color="#2a1430"/></linearGradient>
+<linearGradient id="gIrisD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#062a33"/><stop offset=".55" stop-color="#1f8fa0"/><stop offset="1" stop-color="#9af0e8"/></linearGradient>
+<linearGradient id="gIrisS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#241208"/><stop offset=".6" stop-color="#6b3a1c"/><stop offset="1" stop-color="#c58a4a"/></linearGradient>
+<linearGradient id="gCape" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0402e"/><stop offset="1" stop-color="#5a0a18"/></linearGradient>
+<radialGradient id="gSun"><stop offset="0" stop-color="#fffef2"/><stop offset=".18" stop-color="#fff1b8"/><stop offset=".45" stop-color="#ffb46a" stop-opacity=".55"/><stop offset="1" stop-color="#ff7a3a" stop-opacity="0"/></radialGradient>
+<radialGradient id="gRed"><stop offset="0" stop-color="#fff"/><stop offset=".2" stop-color="#ff6a3a"/><stop offset=".55" stop-color="#e0102a" stop-opacity=".55"/><stop offset="1" stop-color="#e0102a" stop-opacity="0"/></radialGradient>
+<radialGradient id="gTealAura"><stop offset="0" stop-color="#bff8ff" stop-opacity=".9"/><stop offset=".4" stop-color="#3fd0e0" stop-opacity=".45"/><stop offset="1" stop-color="#3fd0e0" stop-opacity="0"/></radialGradient>
+<radialGradient id="gPurpleAura"><stop offset="0" stop-color="#ff5a8a" stop-opacity=".7"/><stop offset=".45" stop-color="#6a1a8a" stop-opacity=".55"/><stop offset="1" stop-color="#1a0630" stop-opacity="0"/></radialGradient>
+<radialGradient id="gVig" cx="50%" cy="50%" r="72%"><stop offset="55%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#05020a" stop-opacity=".6"/></radialGradient>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
+<filter id="blur30" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="30"/></filter>
+<filter id="sil"><feColorMatrix type="matrix" values="0 0 0 0 .05  0 0 0 0 .03  0 0 0 0 .08  0 0 0 1 0"/></filter>
+<filter id="rim" x="-20%" y="-20%" width="140%" height="140%"><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 .75  0 0 0 0 .4  0 0 0 1 0"/><feGaussianBlur stdDeviation="3"/></filter>
+<filter id="impact"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="discrete" tableValues="1 1 0 0"/><feFuncG type="discrete" tableValues="1 1 0 0"/><feFuncB type="discrete" tableValues="1 1 0 0"/></feComponentTransfer></filter>
+</defs>`;
+
+/* ================= FX ================= */
+function focusLines(cx, cy, f, color = '#fff', n = 70, inner = 420, op = .9) {
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + hash(i + f * 13) * 0.08, w = 0.004 + hash(i * 3 + f) * 0.012;
+    const r1 = inner + hash(i * 7 + f * 3) * 260, R = 2200;
+    s += `<path d="M${cx + r1 * Math.cos(a)},${cy + r1 * Math.sin(a)} L${cx + R * Math.cos(a - w)},${cy + R * Math.sin(a - w)} L${cx + R * Math.cos(a + w)},${cy + R * Math.sin(a + w)} Z" fill="${color}"/>`;
+  }
+  return `<g opacity="${op}">${s}</g>`;
+}
+function hLines(f, color = '#fff', n = 30, op = .7) {
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const y = -200 + hash(i + f * 5) * 2300, x = -600 + hash(i * 9 + f) * 2000, w = 300 + hash(i * 2 + f) * 900, h = 2 + hash(i) * 6;
+    s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${color}" rx="${h / 2}"/>`;
+  }
+  return `<g opacity="${op}">${s}</g>`;
+}
+const sparkle = (x, y, s = 1, c = '#fff') => g(`translate(${x},${y}) scale(${s})`, f0('M0,-60 Q6,-6 60,0 Q6,6 0,60 Q-6,6 -60,0 Q-6,-6 0,-60 Z', c) + circ(0, 0, 10, '#fff'), 'filter="url(#glow)"');
+function embers(t, n = 30, color = '#ffb35a', seed = 0) {
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const sp = 60 + hash(i + seed) * 120, x = (hash(i * 3 + seed) * 1400 - 160 + Math.sin(t * 1.5 + i) * 30);
+    const y = 2100 - ((t * sp + hash(i * 5 + seed) * 2400) % 2400);
+    s += circ(x, y, 2 + hash(i * 7) * 5, color, 0, `opacity="${0.4 + hash(i * 11) * 0.6}"`);
+  }
+  return `<g filter="url(#glow)">${s}</g>`;
+}
+const sweat = (x, y, s = 1) => g(`translate(${x},${y}) scale(${s})`, p('M0,-40 Q26,0 18,22 Q0,40 -18,22 Q-26,0 0,-40 Z', '#bfe9ff', 4) + ell(-6, 6, 5, 10, '#fff'));
+const godRays = (x, y, n = 7, op = .25, spin = 0) => {
+  let s = '';
+  for (let i = 0; i < n; i++) { const a = Math.PI * 0.5 + (i - n / 2) * 0.22 + Math.sin(spin + i) * 0.03, w = 0.04 + hash(i) * 0.05, R = 2600;
+    s += `<path d="M${x},${y} L${x + R * Math.cos(a - w)},${y + R * Math.sin(a - w)} L${x + R * Math.cos(a + w)},${y + R * Math.sin(a + w)} Z" fill="#fff6d8"/>`; }
+  return `<g opacity="${op}" filter="url(#blur8)">${s}</g>`;
+};
+const sunGlow = (x, y, r) => circ(x, y, r, 'url(#gSun)');
+function cloudBank(y, dark, lit, off = 0) {
+  let s = '';
+  for (let i = 0; i < 4; i++) {
+    const x = -500 + i * 560 + off % 560, w = 520 + hash(i) * 200, yy = y + hash(i + 3) * 90;
+    s += f0(`M${x},${yy} q${w * .2},-60 ${w * .45},-20 q${w * .2},-50 ${w * .4},-5 q${w * .15},10 ${w * .15},25 Z`, dark);
+    s += ln(`M${x + 10},${yy + 2} L${x + w - 10},${yy + 2}`, lit, 5, 'opacity=".9"');
+  }
+  return s;
+}
+
+/* ================= BACKGROUNDS ================= */
+function duskValley(o = {}) {
+  const gy = o.ground ?? 1480, t = o.t ?? 0;
+  let s = `<rect ${BIG} fill="url(#gDusk)"/>`;
+  s += sunGlow(o.sunX ?? 760, o.sunY ?? gy - 330, 520) + circ(o.sunX ?? 760, o.sunY ?? gy - 330, 110, '#fffbe8');
+  s += cloudBank(420, '#4a1f5e', '#ff9a6a', t * 12) + cloudBank(700, '#7a2c62', '#ffc28a', -t * 20);
+  s += f0(`M-700,${gy - 260} L-200,${gy - 420} L120,${gy - 330} L430,${gy - 470} L760,${gy - 340} L1100,${gy - 450} L1780,${gy - 300} L1780,2700 L-700,2700 Z`, '#7a3a6c');
+  s += f0(`M-700,${gy - 150} L80,${gy - 250} L380,${gy - 170} L700,${gy - 280} L1000,${gy - 190} L1780,${gy - 240} L1780,2700 L-700,2700 Z`, '#4e2250');
+  s += f0(`M-700,${gy} L1780,${gy - 40} L1780,2700 L-700,2700 Z`, 'url(#gGroundD)');
+  s += ln(`M-700,${gy} L1780,${gy - 40}`, '#ffb37a', 4, 'opacity=".8"');
+  if (o.brook !== false) {
+    s += f0(`M-700,${gy + 170} Q540,${gy + 110} 1780,${gy + 190} L1780,${gy + 240} Q540,${gy + 165} -700,${gy + 225} Z`, '#2a6a8a');
+    s += ln(`M-700,${gy + 175} Q540,${gy + 115} 1780,${gy + 195}`, '#ffd0a0', 4, 'opacity=".8"');
+  }
+  return s;
+}
+function dayValley(o = {}) {
+  const gy = o.ground ?? 1480, t = o.t ?? 0;
+  let s = `<rect ${BIG} fill="url(#gDay)"/>`;
+  s += sunGlow(880, 380, 420);
+  const cl = (x, y, sc) => g(`translate(${x},${y}) scale(${sc})`, f0('M-200,40 Q-210,-30 -120,-40 Q-90,-130 10,-100 Q90,-150 150,-60 Q240,-50 220,40 Z', '#ffffff') + f0('M-200,40 Q-60,10 220,40 Q100,55 -200,40 Z', '#bcd6f2'));
+  s += cl((200 + t * 15) % 1600 - 200, 560, 1.2) + cl((900 + t * 10) % 1600 - 200, 380, 0.9) + cl((1300 + t * 20) % 1600 - 200, 820, 0.7);
+  s += f0(`M-700,${gy - 260} L-100,${gy - 400} L300,${gy - 300} L620,${gy - 460} L1000,${gy - 330} L1780,${gy - 420} L1780,2700 L-700,2700 Z`, '#8aa8d8');
+  s += f0(`M-700,${gy - 150} Q200,${gy - 300} 520,${gy - 190} Q820,${gy - 300} 1780,${gy - 200} L1780,2700 L-700,2700 Z`, '#5f9e4a');
+  s += f0(`M-700,${gy - 120} Q200,${gy - 270} 520,${gy - 160} L520,${gy - 120} Q200,${gy - 220} -700,${gy - 80} Z`, '#86c25e');
+  s += f0(`M-700,${gy} L1780,${gy - 40} L1780,2700 L-700,2700 Z`, 'url(#gGround)');
+  s += f0(`M-700,${gy + 170} Q540,${gy + 110} 1780,${gy + 190} L1780,${gy + 240} Q540,${gy + 165} -700,${gy + 225} Z`, '#3fa8c8');
+  s += ln(`M-700,${gy + 178} Q540,${gy + 118} 1780,${gy + 198}`, '#e6fbff', 4);
+  for (let i = 0; i < 3; i++) { const bx = (i * 300 + t * 90) % 1500 - 200, by = 520 + i * 70 + Math.sin(t * 3 + i) * 15, fl = Math.sin(t * 12 + i) * 14;
+    s += ln(`M${bx - 26},${by - fl} Q${bx - 10},${by - 6} ${bx},${by} Q${bx + 10},${by - 6} ${bx + 26},${by - fl}`, L, 4); }
+  return s;
+}
+
+/* ================= DAVID (anime) ================= */
+function animeEye(x, y, sx, o = {}) {
+  const open = o.open ?? 1, tilt = o.tilt ?? 0, ir = o.ir ?? 1, lk = (o.look ?? 0) * 10 * sx, id = uid();
+  const white = 'M-40,-2 Q-8,-36 40,-16 L36,18 Q2,30 -36,16 Z';
+  let s = `<clipPath id="${id}"><path d="${white}"/></clipPath><path d="${white}" fill="${K.white}"/>`;
+  s += `<g clip-path="url(#${id})">${ell(lk, 2, 23 * ir, 30 * ir, `url(#${o.iris || 'gIrisD'})`)}${ell(lk, 5, 10 * ir, 14 * ir, '#0b0814')}${o.reflect ? g(`translate(${lk},4)`, o.reflect) : ''}${f0('M-44,-30 Q0,-44 44,-26 L44,-2 Q0,-18 -44,4 Z', '#1a1020', 'opacity=".28"')}</g>`;
+  s += circ(lk + 10 * sx, -9, 7.5 * ir, '#fff') + circ(lk - 8 * sx, 13, 3.5 * ir, '#fff');
+  s += f0('M-46,2 Q-10,-44 44,-20 L52,-10 L44,-11 Q-6,-30 -40,8 Z', L);
+  s += ln('M-26,22 Q4,30 30,20', L, 3);
+  return g(`translate(${x},${y}) scale(${sx},1) rotate(${tilt}) scale(1,${open})`, s);
+}
+function davidHead(o = {}) {
+  const mood = o.mood ?? 'neutral', m = o.mouth ?? 0, wind = o.wind ?? 0;
+  let s = '';
+  s += g(`skewX(${wind})`, f0('M-122,40 L-152,-40 L-136,-132 L-94,-192 L-20,-218 L62,-208 L122,-162 L154,-70 L138,30 L110,-20 L-110,-20 Z', K.hair) + ln('M-122,40 L-152,-40 L-136,-132 L-94,-192 L-20,-218 L62,-208 L122,-162 L154,-70 L138,30', L, 5));
+  s += p('M-112,-10 Q-128,10 -112,34 L-100,30 Z', K.skin, 4) + p('M112,-10 Q128,10 112,34 L100,30 Z', K.skinS, 4);
+  s += p('M-104,-72 C-108,30 -72,106 0,152 C72,106 108,30 104,-72 Z', K.skin, 5);
+  s += f0('M40,-72 L104,-72 C106,10 92,70 52,116 C72,40 68,-20 40,-72 Z', K.skinS);
+  s += f0('M-104,-72 L104,-72 L102,-34 Q0,-16 -102,-34 Z', K.skinS);
+  if (mood === 'happy') {
+    s += ln('M-86,6 Q-52,-30 -16,6', L, 7) + ln('M16,6 Q52,-30 86,6', L, 7);
+    for (let i = 0; i < 3; i++) s += ln(`M${-80 + i * 10},${44} l-8,12 M${56 + i * 10},44 l-8,12`, '#e8607a', 3);
+    s += ell(-62, 48, 30, 14, '#ff8aa0', 0, 'opacity=".45"') + ell(62, 48, 30, 14, '#ff8aa0', 0, 'opacity=".45"');
+  } else {
+    const e = { neutral: { open: 1, tilt: 0, ir: 1 }, determined: { open: .72, tilt: -12, ir: 1 }, surprised: { open: 1.15, tilt: 4, ir: .62 }, fierce: { open: .6, tilt: -16, ir: .9 } }[mood];
+    s += animeEye(-50, -8, -1, { ...e, look: o.look }) + animeEye(50, -8, 1, { ...e, look: o.look });
+    if (o.glint) s += sparkle(66, -20, 0.5);
+  }
+  s += ln('M2,38 L-4,58 L5,60', K.skinD, 4);
+  if (m > 0.05) {
+    const h = 8 + 34 * m;
+    s += p(`M-26,90 Q0,84 26,90 Q18,${94 + h} 0,${96 + h} Q-18,${94 + h} -26,90 Z`, '#4a1222', 3.5) + f0(`M-14,${92 + h} Q0,${86 + h * .7} 14,${92 + h} Q0,${96 + h} -14,${92 + h} Z`, '#e2687a') + f0('M-20,91 L20,91 L17,98 L-17,98 Z', '#fff');
+  } else if (mood === 'happy') {
+    s += p('M-30,86 Q0,122 30,86 Q0,94 -30,86 Z', '#4a1222', 3.5) + f0('M-14,104 Q0,96 14,104 Q0,112 -14,104 Z', '#e2687a');
+  } else if (mood === 'determined' || mood === 'fierce') {
+    s += ln('M-22,98 Q0,92 22,96', L, 4);
+  } else if (mood === 'surprised') {
+    s += ell(0, 98, 9, 12, '#4a1222', 3);
+  } else s += ln('M-16,96 Q0,100 16,95', L, 4);
+  // bangs + highlights
+  s += g(`skewX(${wind * 1.4})`,
+    p('M-120,-40 L-112,-122 L-72,-178 L0,-198 L72,-182 L120,-126 L124,-40 L102,-82 L82,-8 L56,-88 L26,2 L6,-92 L-30,-4 L-50,-92 L-80,-8 L-96,-86 Z', K.hairM, 5)
+    + f0('M-100,-150 L-40,-176 L40,-178 L96,-150 L90,-140 L40,-162 L-40,-160 L-96,-138 Z', K.hairH)
+    + f0('M56,-88 L82,-8 L102,-82 L118,-60 L124,-40 L102,-120 Z', K.hair));
+  // brows (drawn over hair, anime style)
+  const br = { neutral: 'M-84,-58 Q-50,-70 -18,-60', happy: 'M-84,-62 Q-50,-76 -18,-64', determined: 'M-86,-66 L-18,-46', fierce: 'M-88,-68 L-16,-40', surprised: 'M-84,-78 Q-50,-92 -18,-78' }[mood];
+  s += ln(br, K.hair, 7) + mir(ln(br, K.hair, 7));
+  return s;
+}
+function davidFull(o = {}) {
+  const w = o.walk, run = o.run ? 1.8 : 1;
+  const la = w === undefined ? 0 : Math.sin(w) * 22 * run, bob = w === undefined ? 0 : -Math.abs(Math.cos(w)) * 12 * run;
+  let s = o.shadow !== false ? ell(150, 4, 230, 18, '#120a1e', 0, 'opacity=".45"') : '';
+  const leg = (x, a, back) => g(`rotate(${a} ${x} -235)`,
+    p(`M${x - 22},-240 L${x + 20},-240 L${x + 14},-24 L${x - 16},-24 Z`, back ? K.skinS : K.skin, 4)
+    + f0(`M${x + 4},-240 L${x + 20},-240 L${x + 14},-24 L${x + 4},-24 Z`, K.skinS)
+    + p(`M${x - 26},-26 L${x + 24},-26 L${x + 32},0 L${x - 30},0 Z`, K.leather, 4) + ln(`M${x - 16},-60 L${x + 14},-40 M${x - 16},-90 L${x + 14},-70`, K.leather, 5));
+  s += leg(-30, la, false) + leg(30, -la, true);
+  const ar = o.armR ?? (w === undefined ? 8 : -la * 1.3), al = o.armL ?? (w === undefined ? -8 : la * 1.3);
+  const arm = (x, a, sh) => g(`rotate(${a} ${x} -500)`, p(`M${x - 17},-510 L${x + 17},-510 L${x + 12},-300 L${x - 12},-300 Z`, sh ? K.skinS : K.skin, 4)
+    + f0(`M${x + 2},-510 L${x + 17},-510 L${x + 12},-300 L${x + 2},-300 Z`, K.skinS) + p(`M${x - 18},-310 Q${x},-330 ${x + 18},-310 Q${x + 20},-275 ${x},-268 Q${x - 20},-275 ${x - 18},-310 Z`, K.skin, 4));
+  let b = '';
+  if (o.staff) { const [hx, hy] = rot(88, -290, 88, -500, ar); b += ln(`M${hx + 26},${hy - 300} L${hx - 26},${hy + 300}`, L, 18) + ln(`M${hx + 26},${hy - 300} L${hx - 26},${hy + 300}`, '#c08a50', 10); }
+  b += arm(-88, al, true);
+  if (o.cape) b += p(`M-80,-520 Q${-200 - o.cape * 40},-300 ${-260 - o.cape * 80},${-80 + Math.sin(o.t * 6) * 30} L-60,-240 Z`, K.tealS, 4);
+  b += p('M-82,-528 L82,-528 L100,-300 L120,-212 L-120,-212 L-100,-300 Z', K.teal, 5);
+  b += f0('M20,-528 L82,-528 L100,-300 L120,-212 L40,-212 L56,-300 Z', K.tealS);
+  b += ln('M-40,-290 L-60,-216 M10,-290 L0,-214', K.tealS, 4) + ln('M-60,-520 L-50,-470', K.tealH, 5);
+  b += p('M-102,-346 L102,-346 L104,-318 L-104,-318 Z', K.leather, 4);
+  b += ln('M-70,-520 L90,-330', K.leatherS, 9) + p('M60,-360 L130,-360 L124,-280 L66,-280 Z', '#c99a5a', 4);
+  b += p('M-26,-570 L26,-570 L30,-522 L-30,-522 Z', K.skin, 4) + f0('M-26,-570 L26,-570 L28,-548 Q0,-540 -28,-548 Z', K.skinS);
+  b += g('translate(0,-650) scale(0.56)', davidHead(o));
+  if (o.armor) {
+    b += p('M-100,-528 L100,-528 L106,-330 L-106,-330 Z', 'url(#gBronze)', 5) + ln('M-60,-500 Q0,-470 60,-500 M-40,-420 L40,-420 M-40,-380 L40,-380', '#8a4a18', 4);
+    b += g(`translate(0,${-700 + (o.helmDrop ?? 0)})`, p('M-100,70 L-92,-50 Q0,-130 92,-50 L100,70 Z', 'url(#gBronze)', 5) + p('M-110,48 L110,48 L106,80 L-106,80 Z', '#8a4a18', 4) + p('M-12,-100 Q-80,-190 -6,-220 Q30,-170 12,-100 Z', K.cape, 4) + ln('M-60,-40 Q-30,-80 20,-90', '#fffbe0', 8));
+    b += ln('M50,-300 L230,50', L, 20) + ln('M50,-300 L230,50', '#e8eef5', 10) + ln('M24,-330 L96,-266', L, 18);
+    b += sweat(100, -720, 1.3);
+  }
+  b += arm(88, ar, false);
+  if (o.basket) { const [hx, hy] = rot(88, -280, 88, -500, ar);
+    b += g(`translate(${hx},${hy + 40})`, p('M-70,-56 Q0,-10 70,-56 L54,32 L-54,32 Z', '#d6a462', 4) + ln('M-60,-20 L60,-20 M-56,6 L56,6', '#8a5a2a', 4) + p('M-50,-58 Q-20,-90 10,-60 Z', '#f6deaa', 4) + p('M0,-58 Q30,-84 58,-56 Z', '#ffe08a', 4)); }
+  if (o.sling) { const [hx, hy] = rot(-88, -280, -88, -500, al); b += ln(`M${hx},${hy} Q${hx - 20},${hy + 80} ${hx + 10},${hy + 150}`, '#5a3418', 5) + p(`M${hx - 6},${hy + 150} Q${hx + 10},${hy + 180} ${hx + 26},${hy + 150} Z`, K.leather, 3); }
+  s += g(`translate(0,${bob}) rotate(${o.lean ?? 0} 0 -200)`, b);
+  return s;
+}
+
+/* ================= GOLIATH (anime) ================= */
+function goliathHead(o = {}) {
+  const m = o.mouth ?? 0, eyes = o.eyes ?? 'menace';
+  let s = '';
+  s += p('M-18,-360 Q-180,-470 -60,-560 Q-120,-460 0,-420 Q40,-470 18,-360 Z', 'url(#gCape)', 5);
+  s += p('M-205,-110 L205,-110 L192,92 L122,224 L-122,224 L-192,92 Z', K.gskin, 6);
+  s += f0('M60,-110 L205,-110 L192,92 L122,224 L40,224 Q90,80 60,-110 Z', K.gskinS);
+  s += f0('M-205,-110 L205,-110 L200,-6 Q0,20 -200,-6 Z', K.gskinD);
+  // eyes
+  if (eyes === 'menace' || eyes === 'shock') {
+    const sock = 'M-176,-58 L-44,-34 L-56,-4 L-164,-20 Z';
+    s += f0(sock, '#2a0e18') + mir(f0(sock, '#2a0e18'));
+    if (eyes === 'menace') {
+      s += circ(-104, -30, 44, 'url(#gRed)') + circ(104, -30, 44, 'url(#gRed)') + circ(-104, -30, 9, '#fff') + circ(104, -30, 9, '#fff');
+    } else {
+      s += p('M-170,-50 Q-110,-80 -50,-40 Q-110,-6 -170,-26 Z', K.white, 4) + mir(p('M-170,-50 Q-110,-80 -50,-40 Q-110,-6 -170,-26 Z', K.white, 4)) + circ(-106, -36, 7, L) + circ(106, -36, 7, L);
+    }
+    s += f0('M-196,-92 L-30,-46 L-40,-26 L-190,-60 Z', K.beard) + mir(f0('M-196,-92 L-30,-46 L-40,-26 L-190,-60 Z', K.beard));
+  } else if (eyes === 'laugh') {
+    s += ln('M-170,-30 Q-110,-70 -46,-30', L, 11) + ln('M170,-30 Q110,-70 46,-30', L, 11);
+    s += f0('M-190,-90 Q-110,-124 -36,-84 L-40,-68 Q-110,-104 -186,-72 Z', K.beard) + mir(f0('M-190,-90 Q-110,-124 -36,-84 L-40,-68 Q-110,-104 -186,-72 Z', K.beard));
+  } else {
+    const sp = x => circ(x, -30, 46, K.white, 4) + ln(`M${x - 24},-30 a24,24 0 1,1 48,0 a16,16 0 1,1 -32,0 a8,8 0 1,1 16,0`, L, 5);
+    s += sp(-104) + sp(104);
+  }
+  s += ln('M-150,10 L-90,120', '#7a3030', 6) + ln('M-140,40 L-120,30 M-122,74 L-102,64', '#7a3030', 4); // scar
+  s += ln('M-160,80 L-110,140 M160,80 L110,140', K.gskinD, 4);
+  // helmet
+  s += p('M-240,-112 L-228,-268 Q0,-410 228,-268 L240,-112 Z', 'url(#gBronze)', 6);
+  s += ln('M-170,-270 Q-100,-350 10,-360', '#fffbe0', 14, 'opacity=".85"');
+  s += p('M-252,-140 L252,-140 L246,-100 L-246,-100 Z', 'url(#gBronzeD)', 5);
+  s += p('M-22,-120 L22,-120 L14,40 L-14,40 Z', 'url(#gBronze)', 5);
+  s += p('M-252,-110 L-196,-110 L-202,130 L-260,40 Z', 'url(#gBronzeD)', 5) + p('M252,-110 L196,-110 L202,130 L260,40 Z', 'url(#gBronzeD)', 5);
+  // beard
+  s += p('M-190,96 L-210,290 L-150,440 L-60,500 L0,470 L60,500 L150,440 L210,290 L190,96 L124,150 L60,136 L-60,136 L-124,150 Z', K.beard, 5);
+  for (let i = 0; i < 9; i++) { const x = -150 + i * 37; s += ln(`M${x},${200 + (i % 3) * 30} Q${x + 12},${320 + (i % 2) * 40} ${x * 0.6},${440 - Math.abs(x) * 0.3}`, K.beardH, 4); }
+  if (m > 0.05) {
+    const h = 20 + 170 * m;
+    s += p(`M-86,166 Q0,156 86,166 Q64,${170 + h} 0,${178 + h} Q-64,${170 + h} -86,166 Z`, '#2a0e16', 5);
+    s += f0(`M-40,${150 + h} Q0,${120 + h * .8} 40,${150 + h} Q0,${170 + h} -40,${150 + h} Z`, '#a83448');
+    s += f0('M-70,168 L70,168 L64,194 L-64,194 Z', '#f4eee0') + ln('M-40,168 L-40,192 M-12,168 L-12,194 M14,168 L14,194 M42,168 L42,192', '#b0a090', 2);
+    if (m > 0.4) s += f0(`M-56,${164 + h} L56,${164 + h} L50,${150 + h} L-50,${150 + h} Z`, '#f4eee0');
+  } else s += ln('M-70,178 Q0,166 70,178', '#2a0e16', 7);
+  s += p('M-160,150 Q-70,112 0,140 Q70,112 160,150 Q166,118 140,108 Q60,92 0,124 Q-60,92 -140,108 Q-166,118 -160,150 Z', K.beard, 4);
+  if (o.bump) s += circ(0, -70, 30, '#d0505a', 4) + circ(-8, -80, 8, '#ffb0b0');
+  return s;
+}
+function goliathFull(o = {}) {
+  const t = o.t ?? 0, br = Math.sin(t * 2) * 6;
+  let s = o.shadow !== false ? ell(260, 6, 500, 40, '#120a1e', 0, 'opacity=".5"') : '';
+  s += p(`M-210,-1020 Q${-420 + Math.sin(t * 3) * 40},-500 ${-460 + Math.sin(t * 4) * 60},-60 L${-120 + Math.sin(t * 5) * 30},-200 L240,-80 Q${420 + Math.sin(t * 3.5) * 40},-500 210,-1020 Z`, 'url(#gCape)', 6); // cape
+  const leg = (x, sh) => p(`M${x - 50},-540 L${x + 44},-540 L${x + 30},-40 L${x - 46},-40 Z`, sh ? K.gskinS : K.gskin, 5)
+    + p(`M${x - 58},-330 L${x + 46},-330 L${x + 36},-50 L${x - 52},-50 Z`, 'url(#gBronze)', 5) + ln(`M${x - 30},-300 L${x - 26},-80`, '#fffbe0', 6, 'opacity=".7"')
+    + p(`M${x - 74},-44 L${x + 46},-44 L${x + 56},0 L${x - 84},0 Z`, K.leatherS, 5);
+  s += leg(-100, false) + leg(100, true);
+  for (let i = 0; i < 9; i++) { const x = -210 + i * 52; s += p(`M${x},-680 L${x + 46},-680 L${x + 48 + (x > 0 ? 8 : -8)},-470 L${x + 2 + (x > 0 ? 8 : -8)},-470 Z`, i % 2 ? K.leather : K.leatherS, 4) + circ(x + 24, -500, 7, K.gold); }
+  s += ln('M330,-1480 L330,10', L, 26) + ln('M330,-1480 L330,10', '#7a4a2a', 14);
+  s += p('M330,-1660 L376,-1470 L284,-1470 Z', '#e6eef8', 5) + ln('M330,-1640 L350,-1490', '#fff', 5);
+  s += g(`translate(0,${br})`,
+    p('M-250,-1040 L250,-1040 L222,-668 L-222,-668 Z', 'url(#gBronze)', 6)
+    + ln('M-150,-940 Q-80,-880 0,-930 Q80,-880 150,-940', '#7a3a12', 6) + ln('M0,-930 L0,-700 M-90,-830 Q0,-800 90,-830 M-80,-760 Q0,-740 80,-760', '#7a3a12', 5)
+    + ln('M-200,-1010 Q-180,-900 -190,-760', '#fffbe0', 10, 'opacity=".8"')
+    + p('M-232,-692 L232,-692 L226,-650 L-226,-650 Z', K.leatherS, 5)
+    + p('M-250,-1040 L-340,-1020 L-372,-680 L-300,-660 Z', K.gskin, 5) + f0('M-300,-1030 L-340,-1020 L-372,-680 L-330,-670 Z', K.gskinS)
+    + p('M-368,-820 L-296,-820 L-304,-690 L-374,-700 Z', 'url(#gBronze)', 5) + circ(-336, -640, 48, K.gskin, 5)
+    + p('M250,-1040 L340,-1020 L364,-740 L294,-726 Z', K.gskinS, 5)
+    + p('M290,-880 L362,-880 L366,-760 L296,-748 Z', 'url(#gBronze)', 5) + circ(330, -710, 50, K.gskinS, 5)
+    + p('M-80,-1100 L80,-1100 L92,-1030 L-92,-1030 Z', K.gskinS, 5)
+    + p('M-300,-1060 Q-260,-1120 -170,-1100 L-150,-1030 L-270,-1000 Z M300,-1060 Q260,-1120 170,-1100 L150,-1030 L270,-1000 Z', 'url(#gBronze)', 5)
+    + g('translate(0,-1300) scale(0.6)', goliathHead(o)));
+  return s;
+}
+
+/* ================= SOLDIER ================= */
+function soldier(o = {}) {
+  let s = ell(110, 4, 170, 16, '#120a1e', 0, 'opacity=".45"');
+  s += p('M-50,-160 L-16,-160 L-18,0 L-54,0 Z', K.skinS, 4) + p('M16,-160 L50,-160 L54,0 L18,0 Z', K.skin, 4);
+  let b = p('M-82,-390 L82,-390 L98,-150 L-98,-150 Z', '#556b3a', 5) + f0('M20,-390 L82,-390 L98,-150 L40,-150 Z', '#3a4a28');
+  const lk = (o.look ?? 0) * 5;
+  const head = g('translate(0,-470)',
+    p('M-60,-56 L60,-56 L56,24 Q30,66 0,72 Q-30,66 -56,24 Z', K.skin, 4) + f0('M20,-56 L60,-56 L56,24 Q30,66 10,70 Q34,10 20,-56 Z', K.skinS)
+    + p('M-78,-40 Q0,-160 78,-40 L68,-26 L-68,-26 Z', 'url(#gBronzeD)', 4)
+    + (o.cheer ? ln('M-36,-6 Q-24,-18 -12,-6 M12,-6 Q24,-18 36,-6', L, 4) : ell(-24, -6, 9, 12, L) + ell(24, -6, 9, 12, L) + circ(-21 + lk, -10, 3.5, '#fff') + circ(27 + lk, -10, 3.5, '#fff'))
+    + (o.cheer ? p('M-22,22 Q0,20 22,22 Q14,56 0,58 Q-14,56 -22,22 Z', '#4a1222', 3) : ln('M-18,36 l7,-5 l7,5 l7,-5 l7,5', L, 3))
+    + (o.cheer ? '' : ln('M-40,-26 L-10,-18 M40,-26 L10,-18', L, 4) + sweat(52, -30, 0.55)));
+  b += head;
+  if (o.cheer) {
+    b += ln('M-70,-370 L-130,-600', L, 46) + ln('M-70,-370 L-130,-600', K.skin, 32) + ln('M70,-370 L130,-600', L, 46) + ln('M70,-370 L130,-600', K.skinS, 32);
+    b += circ(-134, -612, 24, K.skin, 4) + circ(134, -612, 24, K.skin, 4);
+    b += ln('M-134,-900 L-134,-300', L, 14) + ln('M-134,-900 L-134,-300', '#7a4a2a', 7) + p('M-134,-960 L-114,-890 L-154,-890 Z', '#e6eef8', 4);
+    b += g('translate(150,-680) rotate(16)', p('M-80,-110 L80,-110 L72,110 L-72,110 Z', '#b07a45', 5) + circ(0, 0, 34, '#c0263a', 4));
+  } else {
+    b += p('M-135,-440 L135,-440 L124,-70 L-124,-70 Z', '#b07a45', 6) + f0('M40,-440 L135,-440 L124,-70 L50,-70 Z', '#8a5a30');
+    b += circ(0, -260, 52, '#c0263a', 5) + ln('M-110,-420 L110,-420', '#8a5a30', 4) + circ(-138, -330, 22, K.skin, 4) + circ(138, -330, 22, K.skin, 4);
+  }
+  s += g(`translate(${o.trem ?? 0},${o.jump ?? 0})`, b);
+  return s;
+}
+
+/* ================= SHOTS ================= */
+const shots = [
+  { d: 3.5, caps: ['Every morning,', 'a giant shouts', 'across the valley.'], sfx: 'shout',
+    cam: u => ({ s: lerp(1, 1.18, ease(u)), cx: 540, cy: 960, shake: 9 }),
+    draw: (t, u, f) => `<rect ${BIG} fill="url(#gNight)"/>` + circ(540, 960, 900, 'url(#gRed)', 0, 'opacity=".55"')
+      + focusLines(540, 1000, f, '#05020a', 80, 520, .9) + embers(t, 40, '#ff7a3a')
+      + g('translate(540,980) scale(2.1)', goliathHead({ mouth: 0.55 + 0.45 * Math.abs(Math.sin(t * 7)), eyes: 'menace' })) + tint('#ff2a2a', .12, 'overlay') },
+
+  { d: 3, caps: ['Forty days.', 'Nobody moves.'],
+    cam: u => ({ s: lerp(1.02, 1.12, ease(u)), cx: 540, cy: 1080 }),
+    draw: (t, u, f) => duskValley({ brook: false, ground: 1400, t })
+      + g('translate(240,1520) scale(1.05)', soldier({ trem: (hash(f) - .5) * 10, look: 1 }))
+      + g('translate(540,1560) scale(1.15)', soldier({ trem: (hash(f + 9) - .5) * 10, look: Math.sin(t * 3) }))
+      + g('translate(840,1520) scale(1.05)', soldier({ trem: (hash(f + 3) - .5) * 10, look: -1 }))
+      + f0(`M-700,-700 L1780,-700 L1780,${lerp(200, 900, ease(u))} Q540,${lerp(500, 1300, ease(u))} -700,${lerp(200, 900, ease(u))} Z`, '#0a0518', 'opacity=".55"')
+      + tint('#2a2a8a', .25, 'multiply') },
+
+  { d: 3.5, caps: ['His name:', 'Goliath.', 'Over nine feet tall.'], sfx: 'stomp',
+    cam: u => ({ s: lerp(1, 1.08, ease(u)), cx: 540, cy: lerp(1000, 880, ease(u)) }),
+    draw: (t, u, f) => `<rect ${BIG} fill="url(#gDusk)"/>` + sunGlow(520, 560, 700) + godRays(520, 560, 9, .3, t)
+      + f0('M-700,1760 L1780,1720 L1780,2700 L-700,2700 Z', 'url(#gGroundD)')
+      + g('translate(500,1790) scale(1.0)', `<g filter="url(#rim)" transform="translate(-6,-6)">${goliathFull({ t, shadow: false })}</g>` + goliathFull({ t }))
+      + embers(t, 35, '#ffd08a', 4) + tint('#3a0a3a', .15, 'multiply') },
+
+  { d: 3.5, caps: ['Then a shepherd boy', 'brings lunch', 'for his brothers.'], sfx: 'steps',
+    cam: u => ({ s: 1.06, cx: lerp(660, 440, ease(u)), cy: 1080 }),
+    draw: (t, u) => dayValley({ ground: 1460, t })
+      + g(`translate(${lerp(900, 480, u)},1500) scale(-1.05,1.05)`, davidFull({ walk: t * 9, basket: true, mood: 'happy', wind: Math.sin(t * 2) * 4 }))
+      + sparkle(lerp(820, 400, u), 820 + Math.sin(t * 5) * 20, 0.4 + 0.2 * Math.sin(t * 8)) },
+
+  { d: 2.5, caps: ['He hears', "the giant's taunts."], sfx: 'sting',
+    cam: u => ({ s: lerp(1, 1.1, easeOut(u * 3)), cx: 540, cy: 960 }),
+    draw: (t, u, f) => {
+      const shock = u > 0.3;
+      let s = shock ? fill('#2a1048') + focusLines(600, 960, f, '#8a5ad0', 60, 380, .8) : `<rect ${BIG} fill="url(#gDay)"/>`;
+      if (shock) s += p('M120,300 L260,700 L180,720 L360,1200 L300,1210 L460,1700', 'none', 0) + ln('M140,260 L300,720 L200,740 L400,1250', '#fff', 16, 'filter="url(#glow)"');
+      s += [0, 1, 2].map(i => ln(`M${40 + i * 60},${700 + i * 120} l40,30 l-30,30 l40,30`, '#ff5a5a', 10)).join('');
+      s += g('translate(600,980) scale(2.3)', davidHead({ mood: shock ? 'surprised' : 'neutral', look: -1 }));
+      if (shock) s += g('translate(880,560) rotate(14)', `<text font-family="Inter Display" font-weight="900" font-size="220" fill="#ffd84a" stroke="${L}" stroke-width="12" paint-order="stroke">!</text>`);
+      return s;
+    } },
+
+  { d: 4, caps: ['"Who is he', 'to defy', 'the living God?"'], sfx: 'rise',
+    cam: u => ({ s: lerp(1, 1.25, ease(u)), cx: 540, cy: 960 }),
+    draw: (t, u, f) => {
+      const refl = g('scale(0.22)', `<g filter="url(#sil)">${goliathFull({ t, shadow: false })}</g>`) + circ(0, -380, 40, '#ff4a3a', 0, 'opacity=".9" filter="url(#glow)"');
+      return fill('#0a1a2a') + focusLines(540, 960, f, '#5fd0e0', 70, 600, .55) + circ(540, 960, 800, 'url(#gTealAura)', 0, 'opacity=".5"')
+        + g('translate(540,930) scale(8.5)', animeEye(0, 0, 1, { open: lerp(1, .78, ease(u * 2)), tilt: -8, ir: 1, reflect: g('translate(0,6) scale(0.09)', refl) }))
+        + tint('#00ffff', .06, 'overlay');
+    } },
+
+  { d: 4, caps: ['King Saul', 'lends his armor.', 'Way too heavy.'], sfx: 'clank',
+    cam: u => ({ s: 1.05, cx: 540, cy: 1060 }),
+    draw: (t, u) => {
+      let s = fill('#ffe0c8');
+      for (let i = -10; i < 20; i++) s += f0(`M${i * 160},-700 l80,0 l-1400,3400 l-80,0 Z`, '#ffc8b0');
+      s += f0('M-700,1520 L1780,1520 L1780,2700 L-700,2700 Z', '#e8b880');
+      s += g(`translate(540,1660) rotate(${Math.sin(t * 5) * 8}) scale(1.6)`, davidFull({ armor: true, mood: 'surprised', helmDrop: u > 0.5 ? 46 : 0, armL: -30, armR: 30 }));
+      return s;
+    } },
+
+  { d: 2, caps: ['Off it comes.'], sfx: 'swish',
+    cam: u => ({ s: lerp(1.1, 1.04, easeOut(u)), cx: 540, cy: 1060 }),
+    draw: (t, u, f) => fill('#0a3a4a') + focusLines(540, 1000, f, '#3fd0e0', 50, 500, .5) + circ(540, 1000, 700, 'url(#gTealAura)', 0, 'opacity=".6"')
+      + f0('M-700,1520 L1780,1520 L1780,2700 L-700,2700 Z', '#082430')
+      + g('translate(540,1660) scale(1.6)', davidFull({ mood: 'happy', armR: -150 + u * 40, armL: 10, wind: 6 }))
+      + g(`translate(${lerp(720, 1200, u)},${lerp(560, 260, u) + 900 * u * u}) rotate(${u * 320})`, p('M-100,60 L-92,-50 Q0,-130 92,-50 L100,60 Z', 'url(#gBronze)', 5) + p('M-110,40 L110,40 L106,72 L-106,72 Z', '#8a4a18', 4))
+      + sparkle(300, 700, .8) + sparkle(820, 1100, .5) + sparkle(220, 1250, .4) },
+
+  { d: 4, caps: ['Five smooth stones', 'from the brook.'], sfx: 'clinks',
+    cam: u => ({ s: 1.02, cx: 540, cy: 960 }),
+    draw: (t, u) => {
+      let s = `<rect ${BIG} fill="url(#gWater)"/>` + godRays(700, -300, 8, .22, t);
+      for (let i = 0; i < 14; i++) s += ln(`M${(i * 150 + t * 50) % 1500 - 250},${200 + i * 130} q50,-18 100,0 t100,0`, '#bff4ff', 5, 'opacity=".5"');
+      const stones = [[230, 700], [520, 600], [800, 780], [360, 1050], [700, 1120]];
+      const k = Math.min(4, Math.floor(u * 5)), v = (u * 5) % 1;
+      stones.forEach(([x, y], i) => {
+        if (i < k || (i === k && v >= 0.5)) return;
+        s += ell(x + 16, y + 22, 82, 52, '#062a3a', 0, 'opacity=".5"') + ell(x, y, 82, 54, '#d8d2c4', 5) + f0(`M${x - 70},${y + 10} Q${x},${y + 60} ${x + 74},${y + 8} Q${x + 40},${y + 50} ${x - 70},${y + 10} Z`, '#a8a094') + ell(x - 26, y - 22, 26, 12, '#fff', 0, 'opacity=".85"');
+      });
+      const pouch = [860, 1660], tg = stones[k];
+      const hx = v < .5 ? lerp(pouch[0], tg[0], ease(v * 2)) : lerp(tg[0], pouch[0], ease((v - .5) * 2));
+      const hy = v < .5 ? lerp(pouch[1] - 200, tg[1], ease(v * 2)) : lerp(tg[1], pouch[1] - 200, ease((v - .5) * 2));
+      s += p('M720,1600 Q860,1500 1000,1600 L980,1800 L740,1800 Z', '#c99a5a', 5) + ln('M740,1610 Q860,1660 980,1610', K.leatherS, 6);
+      for (let i = 0; i < k + (v >= .5 ? 1 : 0); i++) s += ell(790 + i * 36, 1600 - (i % 2) * 16, 32, 22, '#d8d2c4', 4);
+      s += ln(`M1300,-200 L${hx + 40},${hy - 40}`, L, 104) + ln(`M1300,-200 L${hx + 40},${hy - 40}`, K.skin, 92) + circ(hx, hy, 62, K.skin, 5);
+      if (v >= .5) s += ell(hx, hy + 40, 56, 36, '#d8d2c4', 5);
+      if (v > .42 && v < .62) s += sparkle(tg[0], tg[1], 1.1);
+      return s;
+    } },
+
+  { d: 3.5, caps: ['Goliath laughs.', '"Am I a dog?"'], sfx: 'laugh',
+    cam: u => ({ s: lerp(1.05, 1.2, ease(u)), cx: 540, cy: 960, shake: 7 }),
+    draw: (t, u, f) => `<rect ${BIG} fill="url(#gNight)"/>` + circ(540, 960, 1000, 'url(#gPurpleAura)') + focusLines(540, 1000, f, '#c04aff', 60, 560, .5) + embers(t, 30, '#d06aff', 7)
+      + g(`translate(540,${980 - Math.abs(Math.sin(t * 9)) * 40}) scale(1.95) rotate(${Math.sin(t * 4.5) * 4})`, goliathHead({ eyes: 'laugh', mouth: .5 + .5 * Math.abs(Math.sin(t * 9)) })) },
+
+  { d: 5, caps: ['"You come', 'with a sword.', 'I come in the name', 'of the Lord!"'], sfx: 'hero',
+    cam: u => ({ s: lerp(1, 1.12, ease(u)), cx: 540, cy: 1060 }),
+    draw: (t, u) => duskValley({ ground: 1450, t, sunX: 660, sunY: 900 }) + godRays(660, 900, 9, .35, t)
+      + g('translate(-60,1450) scale(0.78)', `<g filter="url(#sil)" opacity=".92">${goliathFull({ t, shadow: false, eyes: 'menace' })}</g>`)
+      + circ(80, 525, 30, 'url(#gRed)') + circ(170, 525, 30, 'url(#gRed)')
+      + circ(660, 1250, 520, 'url(#gTealAura)', 0, `opacity="${0.45 + 0.15 * Math.sin(t * 6)}"`)
+      + g('translate(660,1720) scale(1.65)', `<g filter="url(#rim)" transform="translate(4,-4)">${davidFull({ shadow: false, staff: true, sling: true, armR: 6, armL: -6, wind: 8 + Math.sin(t * 4) * 3, mood: 'determined' })}</g>`
+        + davidFull({ mood: 'determined', staff: true, sling: true, armR: 6, armL: -6, wind: 8 + Math.sin(t * 4) * 3, mouth: u < .95 ? Math.abs(Math.sin(t * 9)) * .7 : 0 }))
+      + embers(t, 25, '#bff8ff', 11) },
+
+  { d: 3, caps: ['David runs', 'toward the giant.'], sfx: 'runsteps',
+    cam: u => ({ s: 1.05, cx: lerp(380, 600, u), cy: 1060, rot: -7 }),
+    draw: (t, u, f) => duskValley({ ground: 1460, t }) + hLines(f, '#ffe0c0', 26, .55)
+      + g('translate(880,1460) scale(0.58)', goliathFull({ t }))
+      + [0, 1, 2, 3].map(i => circ(lerp(140, 640, u) - 140 - i * 70, 1450 - i * 14, 24 + i * 12, '#e8c0a0', 0, `opacity="${.7 - i * .15}"`)).join('')
+      + g(`translate(${lerp(140, 640, u)},1500) scale(0.72)`, davidFull({ walk: t * 20, run: true, lean: 14, mood: 'fierce', sling: true, wind: 14 })) },
+
+  { d: 2.5, caps: ['The sling spins...'], sfx: 'whoosh',
+    cam: u => ({ s: lerp(1, 1.08, u), cx: 540, cy: 960 }),
+    draw: (t, u, f) => {
+      const hx = 640, hy = 760, th = t * 24, R = 290, px = hx + R * Math.cos(th), py = hy + R * Math.sin(th);
+      let s = fill('#0e1e3a') + focusLines(hx, hy, f, '#7fe0ff', 70, 330, .6) + circ(hx, hy, 600, 'url(#gTealAura)', 0, 'opacity=".55"');
+      for (let k = 1; k <= 6; k++) { const a = th - k * 0.22; s += circ(hx + R * Math.cos(a), hy + R * Math.sin(a), 30 - k * 3, '#bff8ff', 0, `opacity="${.5 - k * .07}"`); }
+      s += `<path d="M${hx + R * Math.cos(th - 1.6)},${hy + R * Math.sin(th - 1.6)} A${R},${R} 0 0,1 ${px},${py}" fill="none" stroke="#e6ffff" stroke-width="22" stroke-linecap="round" filter="url(#glow)"/>`;
+      s += g('translate(360,1330) scale(1.75)', davidHead({ mood: 'fierce', look: 1, wind: 10, glint: Math.floor(t * 8) % 3 === 0 }));
+      s += ln(`M520,1640 L${hx},${hy + 30}`, L, 96) + ln(`M520,1640 L${hx},${hy + 30}`, K.skin, 82) + p(`M${hx - 170},1720 L${hx - 40},1520 L${hx + 130},1720 Z`, K.teal, 5);
+      s += circ(hx, hy, 52, K.skin, 5) + ln(`M${hx},${hy} L${px},${py}`, '#5a3418', 7) + circ(px, py, 36, K.leather, 4);
+      return s;
+    } },
+
+  { d: 2, caps: ['One stone.'], sfx: 'fly',
+    cam: u => ({ s: 1, cx: 540, cy: 960, shake: 4 }),
+    draw: (t, u, f) => {
+      let s = `<rect ${BIG} fill="url(#gDusk)"/>` + hLines(f, '#fff', 40, .8);
+      for (let k = 0; k < 4; k++) { const r = ((t * 2.2 + k * .25) % 1); s += ell(560 - r * 600, 960, 60 + r * 120, 160 + r * 260, 'none', 0, `stroke="#fff" stroke-width="${10 - r * 8}" opacity="${1 - r}"`); }
+      s += f0('M560,900 L-300,940 L-300,980 L560,1020 Z', '#fff6d8', 'opacity=".6" filter="url(#blur8)"');
+      s += g(`translate(560,960) rotate(${t * 720})`, ell(0, 0, 130, 96, '#d8d2c4', 7) + f0('M-120,10 Q0,110 124,6 Q60,80 -120,10 Z', '#a8a094') + ell(-40, -34, 50, 22, '#fff', 0, 'opacity=".9"'));
+      return s;
+    } },
+
+  { d: 2, caps: ['Right on target.'], sfx: 'impact',
+    cam: u => ({ s: u < .2 ? lerp(1, 1.25, u / .2) : 1.05, cx: 540, cy: 960, shake: u > .2 ? 34 * (1 - u) : 0 }),
+    draw: (t, u, f) => {
+      const hit = u >= .2, frame = hit && u < .27;
+      let sc = fill('#2a0e2a') + focusLines(540, 958, f, '#fff', 80, 300, hit ? .9 : .4);
+      sc += g('translate(540,1150) scale(2.4)', goliathHead({ eyes: hit ? 'dizzy' : 'shock', bump: hit && !frame, mouth: hit ? .3 : .15 }));
+      if (!hit) { const v = u / .2; sc += g(`translate(${lerp(-100, 540, v)},${lerp(1300, 980, v)}) scale(${lerp(.4, 1, v)})`, ell(0, 0, 70, 50, '#d8d2c4', 6)); }
+      else if (u < .55) { let st = 'M'; for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2, r = i % 2 ? 110 : 320 + hash(i + f) * 80; st += `${540 + r * Math.cos(a)},${980 + r * Math.sin(a)} `; } sc += p(st + 'Z', '#fff4c0', 6, 'filter="url(#glow)"'); }
+      if (hit && !frame) for (let i = 0; i < 3; i++) { const a = t * 6 + i * 2.1; sc += g(`translate(${540 + 300 * Math.cos(a)},${720 + 60 * Math.sin(a)})`, p('M0,-30 L9,-9 L30,-9 L13,5 L20,28 L0,14 L-20,28 L-13,5 L-30,-9 L-9,-9 Z', K.gold, 4)); }
+      if (frame) return `<g filter="url(#impact)">${sc}</g>`;
+      if (hit && u < .45) sc += `<rect ${BIG} fill="#fff" opacity="${1 - (u - .27) / .18}"/>`;
+      return sc;
+    } },
+
+  { d: 4, caps: ['The giant', 'falls.'], sfx: 'fall',
+    cam: u => ({ s: u < .42 ? lerp(1, 1.04, u) : 1.04, cx: 540, cy: 1000, shake: u > .42 && u < .8 ? 36 * (.8 - u) / .38 : 0 }),
+    draw: (t, u) => {
+      const a = lerp(0, 86, easeIn(u / .42));
+      let s = duskValley({ ground: 1500, t });
+      s += g(`translate(200,1500) rotate(${a}) scale(0.62)`, goliathFull({ t: 0, eyes: 'dizzy', bump: true, shadow: false }));
+      if (u > .42) {
+        const v = (u - .42) / .58;
+        s += ell(700, 1500, 200 + v * 1200, 30 + v * 160, 'none', 0, `stroke="#fff4d8" stroke-width="${18 - v * 14}" opacity="${1 - v}"`);
+        for (let i = 0; i < 11; i++) {
+          const x = 260 + i * 90 + (i - 5) * 50 * v, r = (60 + hash(i) * 80) * (.5 + v);
+          s += circ(x, 1480 - r * .5 - v * 80 - hash(i + 2) * 60, r, i % 2 ? '#e8c8b0' : '#c8a090', 0, `opacity="${.95 - v * .5}"`);
+        }
+        for (let i = 0; i < 12; i++) { const ang = -Math.PI * hash(i * 3), d = v * (300 + hash(i) * 500); s += g(`translate(${700 + Math.cos(ang) * d},${1480 + Math.sin(ang) * d + v * v * 400}) rotate(${v * 400 * hash(i)})`, p('M-14,-10 L12,-14 L16,10 L-10,14 Z', '#5a3a4a', 3)); }
+      }
+      return s;
+    } },
+
+  { d: 3.5, caps: ['Israel shouts', 'for joy!'], sfx: 'cheer',
+    cam: u => ({ s: lerp(1.1, 1, ease(u)), cx: 540, cy: 1080 }),
+    draw: (t, u) => `<rect ${BIG} fill="url(#gDawn)"/>` + sunGlow(540, 1150, 800) + godRays(540, 1150, 12, .35, t)
+      + f0('M-700,1560 L1780,1540 L1780,2700 L-700,2700 Z', '#d8a878')
+      + g('translate(230,1600) scale(1.05)', soldier({ cheer: true, jump: -Math.abs(Math.sin(t * 7)) * 60 }))
+      + g('translate(540,1640) scale(1.15)', soldier({ cheer: true, jump: -Math.abs(Math.sin(t * 7 + 1)) * 60 }))
+      + g('translate(850,1600) scale(1.05)', soldier({ cheer: true, jump: -Math.abs(Math.sin(t * 7 + 2)) * 60 }))
+      + [0, 1, 2, 3, 4, 5].map(i => sparkle((hash(i) * 1080 + t * 40) % 1080, 300 + hash(i + 4) * 700, .3 + .3 * Math.abs(Math.sin(t * 4 + i)))).join('') },
+
+  { d: 4.5, caps: ['The battle', 'belongs to the Lord.'], sfx: 'chord',
+    cam: u => ({ s: lerp(1.15, 1, ease(u)), cx: 540, cy: 960 }),
+    draw: (t, u) => {
+      let s = `<rect ${BIG} fill="url(#gDusk)"/>` + sunGlow(540, 1060, 900) + circ(540, 1060, 300, '#fffbe8') + godRays(540, 1060, 14, .3, t);
+      s += cloudBank(560, '#4a1f5e', '#ffb07a', t * 10);
+      s += f0('M-700,1250 Q540,980 1780,1250 L1780,2700 L-700,2700 Z', '#1a0c22') + ln('M-700,1250 Q540,980 1780,1250', '#ffb37a', 5);
+      s += g('translate(540,1110) scale(0.6)', `<g filter="url(#sil)">${davidFull({ armL: 165, sling: true, staff: true, armR: 6, shadow: false, wind: 8 })}</g>`);
+      s += embers(t, 30, '#ffe0a0', 2);
+      s += `<text x="540" y="300" text-anchor="middle" font-family="Inter Display, sans-serif" font-weight="900" font-size="64" letter-spacing="12" fill="#fff" opacity="${ease(u * 3)}" filter="url(#glow)">1 SAMUEL 17</text>`;
+      return s;
+    } }
+];
+let acc = 0; shots.forEach(s => { s.start = acc; acc += s.d; });
+const DURATION = acc;
+
+/* ================= RENDER ================= */
+const svg = document.getElementById('stage');
+function captionSVG(shot, lt) {
+  const n = shot.caps.length, seg = shot.d / n, i = Math.min(n - 1, Math.floor(lt / seg));
+  const raw = shot.caps[i], text = raw.toUpperCase(), quoted = /["“]/.test(shot.caps.join(''));
+  const k = clamp((lt - i * seg) / 0.12), pop = lerp(1.18, 1, easeOut(k));
+  const fs = Math.min(104, Math.floor(1650 / Math.max(10, text.length)));
+  return `<g transform="translate(540,1490) scale(${pop})" opacity="${k}"><text id="cap" x="0" y="0" text-anchor="middle" dominant-baseline="middle"
+    font-family="Inter Display, Arial Black, sans-serif" font-weight="900" font-size="${fs}" font-style="${quoted ? 'italic' : 'normal'}"
+    fill="${quoted ? K.gold : '#ffffff'}" stroke="${K.ink}" stroke-width="${Math.round(fs * .22)}" stroke-linejoin="round" paint-order="stroke">${text.replace(/&/g, '&amp;')}</text></g>`;
+}
+function renderAt(tRaw) {
+  UID = 0;
+  const t = Math.min(DURATION - 1e-4, Math.max(0, tRaw)), f = Math.floor(t * 12); // effects re-roll on 12s like anime, motion is smooth
+  let shot = shots[shots.length - 1];
+  for (const s of shots) if (t >= s.start && t < s.start + s.d) { shot = s; break; }
+  const lt = t - shot.start, u = clamp(lt / shot.d), cam = shot.cam(u), sh = cam.shake || 0;
+  const sx = (hash(f * 3.1) - .5) * 2 * sh, sy = (hash(f * 7.7) - .5) * 2 * sh;
+  const camT = `translate(${540 + sx},${960 + sy}) rotate(${cam.rot || 0}) scale(${cam.s}) translate(${-cam.cx},${-cam.cy})`;
+  const flashIn = lt < 0.08 && shot.start > 0 ? `<rect width="1080" height="1920" fill="#fff" opacity="${0.5 * (1 - lt / 0.08)}"/>` : '';
+  svg.innerHTML = DEFS + `<g transform="${camT}">${shot.draw(lt, u, f)}</g>` + `<rect width="1080" height="1920" fill="url(#gVig)"/>` + flashIn + captionSVG(shot, lt);
+  const cap = svg.querySelector('#cap'), w = cap.getComputedTextLength();
+  if (w > 880) { const fs = parseFloat(cap.getAttribute('font-size')) * 880 / w; cap.setAttribute('font-size', fs); cap.setAttribute('stroke-width', Math.round(fs * .22)); }
+}
+
+/* ================= SCORE + SFX (code only) ================= */
+function buildAudio(ctx, t0) {
+  const comp = ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+  const master = ctx.createGain(); master.gain.value = .85; master.connect(comp);
+  // simple reverb
+  const rv = ctx.createConvolver(), ir = ctx.createBuffer(2, ctx.sampleRate * 2.5, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let sd = 3 + c; for (let i = 0; i < d.length; i++) { sd = (sd * 16807) % 2147483647; d[i] = (sd / 1073741823.5 - 1) * Math.pow(1 - i / d.length, 3); } }
+  rv.buffer = ir; const rvG = ctx.createGain(); rvG.gain.value = .35; rv.connect(rvG); rvG.connect(master);
+  const bus = ctx.createGain(); bus.connect(master); bus.connect(rv);
+  const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), nd = nb.getChannelData(0); let sd = 7;
+  for (let i = 0; i < nd.length; i++) { sd = (sd * 16807) % 2147483647; nd[i] = sd / 1073741823.5 - 1; }
+  const env = (gn, t, a, pk, d) => { gn.gain.setValueAtTime(.0001, t); gn.gain.exponentialRampToValueAtTime(pk, t + a); gn.gain.exponentialRampToValueAtTime(.0001, t + a + d); };
+  function tone(type, f1, f2, t, a, pk, d, lp, dest = bus) {
+    const o = ctx.createOscillator(), gn = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + a + d);
+    let n = o; if (lp) { const bq = ctx.createBiquadFilter(); bq.type = 'lowpass'; bq.frequency.value = lp; o.connect(bq); n = bq; }
+    n.connect(gn); gn.connect(dest); env(gn, t, a, pk, d); o.start(t); o.stop(t + a + d + .05);
+  }
+  function noise(t, a, pk, d, type = 'lowpass', fq = 800, q = 1, f2) {
+    const s = ctx.createBufferSource(); s.buffer = nb; s.loop = true; const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.setValueAtTime(fq, t); bq.Q.value = q;
+    if (f2) bq.frequency.exponentialRampToValueAtTime(f2, t + a + d); const gn = ctx.createGain(); s.connect(bq); bq.connect(gn); gn.connect(bus); env(gn, t, a, pk, d); s.start(t); s.stop(t + a + d + .05);
+  }
+  const taiko = (t, v = 1) => { tone('sine', 120, 38, t, .004, 1 * v, .6); noise(t, .002, .35 * v, .12, 'lowpass', 900); };
+  const hit = (t, v = 1) => { tone('sine', 160, 40, t, .004, .8 * v, .45); noise(t, .002, .2 * v, .08, 'lowpass', 1500); };
+  // pad: D minor -> D major at the end
+  function pad(freqs, t, d, pk = .045, lp = 900) { freqs.forEach(fq => [-6, 6].forEach(dt => { const o = ctx.createOscillator(), gn = ctx.createGain(), bq = ctx.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = fq; o.detune.value = dt; bq.type = 'lowpass'; bq.frequency.value = lp; o.connect(bq); bq.connect(gn); gn.connect(bus);
+    gn.gain.setValueAtTime(.0001, t); gn.gain.exponentialRampToValueAtTime(pk, t + .8); gn.gain.setValueAtTime(pk, t + d - .6); gn.gain.exponentialRampToValueAtTime(.0001, t + d); o.start(t); o.stop(t + d + .05); })); }
+  const S = i => t0 + shots[i].start;
+  pad([73.4, 110, 146.8, 174.6], S(0), S(3) - S(0) + .4, .035, 700);
+  pad([73.4, 110, 146.8, 174.6], S(3), S(4) - S(3) + .3, .02, 1200);
+  pad([87.3, 130.8, 174.6, 220], S(4), S(10) - S(4) + .3, .03, 900);
+  pad([73.4, 110, 146.8, 174.6, 233], S(10), S(15) - S(10) + .4, .04, 1400);
+  pad([73.4, 110, 146.8, 185, 220, 293.7], S(16), DURATION - shots[16].start + .1, .045, 1800);
+  // war drums 100 bpm in the tense parts
+  const beat = 0.6;
+  [[0, 3], [9, 10], [11, 15]].forEach(([a, b]) => { for (let t = S(a); t < S(b) - .05; t += beat) { taiko(t, .55); if (((t - S(a)) / beat) % 4 > 2.5) taiko(t + beat / 2, .35); } });
+  // bells on the hero beats
+  [S(10), S(16), S(17)].forEach((t0b, j) => [587, 740, 880, 1175].forEach((fq, i) => tone('triangle', fq, fq, t0b + .1 + i * .18, .01, .12, 1.2)));
+  shots.forEach((s, i) => {
+    const t = t0 + s.start; hit(t, i === 0 ? .6 : .9);
+    switch (s.sfx) {
+      case 'shout': tone('sawtooth', 95, 62, t + .15, .08, .38, 1.8, 600); tone('square', 63, 48, t + .15, .08, .14, 1.8, 400); break;
+      case 'stomp': for (let k = 0; k < 4; k++) taiko(t + .3 + k * .8, 1); break;
+      case 'steps': for (let k = 0; k < 10; k++) noise(t + .2 + k * .33, .002, .12, .05, 'bandpass', 1800, 2); break;
+      case 'sting': tone('sawtooth', 220, 230, t + .75, .005, .25, .5, 3000); tone('sawtooth', 311, 320, t + .75, .005, .2, .5, 3000); break;
+      case 'rise': noise(t, 3.6, .25, .3, 'bandpass', 300, 2, 3000); break;
+      case 'clank': [.6, 1.9, 2.8].forEach(d => { tone('triangle', 1400, 900, t + d, .002, .18, .4); tone('triangle', 2100, 1500, t + d, .002, .1, .3); }); break;
+      case 'swish': noise(t + .1, .1, .3, .3, 'bandpass', 600, 2, 3000); tone('sine', 2400, 2400, t + .5, .01, .1, .6); break;
+      case 'clinks': for (let k = 0; k < 5; k++) tone('sine', 2200 + k * 140, 2000, t + (k + .5) * .8, .002, .22, .5); break;
+      case 'laugh': for (let k = 0; k < 7; k++) tone('sawtooth', 150 - k * 5, 105, t + .2 + k * .38, .02, .32, .2, 900); break;
+      case 'hero': break;
+      case 'runsteps': for (let k = 0; k < 12; k++) noise(t + .1 + k * .22, .002, .2, .05, 'bandpass', 1500, 2); break;
+      case 'whoosh': for (let k = 0; k < 7; k++) noise(t + .05 + k * .26, .08, .4, .16, 'bandpass', 500, 3, 2000); break;
+      case 'fly': noise(t + .05, .1, .35, 1.7, 'bandpass', 2600, 1.5, 400); tone('sine', 900, 300, t, .05, .1, 1.8); break;
+      case 'impact': noise(t, .38, .3, .02, 'highpass', 2000, 1, 6000); tone('sine', 1300, 160, t + .4, .002, .7, .14); tone('sine', 110, 30, t + .4, .003, 1.2, .9); noise(t + .4, .002, .7, .4, 'lowpass', 4000);
+        for (let k = 0; k < 3; k++) tone('sine', 1800 + k * 300, 1700 + k * 300, t + .9 + k * .2, .01, .08, .2); break;
+      case 'fall': tone('sawtooth', 300, 50, t, .1, .1, 1.6, 700); tone('sine', 70, 22, t + 1.68, .005, 1.4, 1.6); noise(t + 1.68, .01, .9, 2, 'lowpass', 500, 1, 100); break;
+      case 'cheer': noise(t + .05, .3, .35, 3, 'bandpass', 1100, .7); for (let k = 0; k < 5; k++) tone('sawtooth', 260 + k * 30, 330 + k * 30, t + .2 + k * .55, .03, .08, .35, 1400); break;
+      case 'chord': [293.7, 370, 440, 587.3].forEach((fq, i) => tone('sine', fq, fq, t + .1 + i * .12, .6, .09, 3.6)); break;
+    }
+  });
+}
+async function exportWav() {
+  const sr = 44100, ctx = new OfflineAudioContext(2, Math.ceil(sr * DURATION), sr); buildAudio(ctx, 0);
+  const buf = await ctx.startRendering(), n = buf.length, Lc = buf.getChannelData(0), Rc = buf.getChannelData(1);
+  const ab = new ArrayBuffer(44 + n * 4), dv = new DataView(ab), ws = (o, s) => [...s].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+  ws(0, 'RIFF'); dv.setUint32(4, 36 + n * 4, true); ws(8, 'WAVE'); ws(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 2, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * 4, true); dv.setUint16(32, 4, true); dv.setUint16(34, 16, true); ws(36, 'data'); dv.setUint32(40, n * 4, true);
+  for (let i = 0, o = 44; i < n; i++, o += 4) { dv.setInt16(o, clamp(Lc[i], -1, 1) * 32767, true); dv.setInt16(o + 2, clamp(Rc[i], -1, 1) * 32767, true); }
+  let bin = ''; const u8 = new Uint8Array(ab); for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/* ================= PLAYER ================= */
+function fit() { const s = Math.min(innerWidth / 1080, innerHeight / 1920); document.getElementById('wrap').style.transform = `scale(${s}) translate(-540px,-960px)`; }
+addEventListener('resize', fit); fit(); renderAt(0);
+document.getElementById('play').onclick = () => {
+  document.getElementById('ui').style.display = 'none';
+  const cd = document.getElementById('count'); cd.style.display = 'flex'; let n = 3; cd.textContent = n;
+  const iv = setInterval(() => { n--; if (n > 0) { cd.textContent = n; return; } clearInterval(iv); cd.style.display = 'none';
+    const ac = new AudioContext(); buildAudio(ac, ac.currentTime + .05); const start = performance.now() + 50;
+    const loop = now => { const t = (now - start) / 1000; renderAt(t); if (t < DURATION) requestAnimationFrame(loop); }; requestAnimationFrame(loop); }, 1000);
+};
+Object.assign(window, { renderAt, exportWav, DURATION });
+</script>
+</body>
+</html>
